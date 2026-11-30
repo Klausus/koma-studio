@@ -1,0 +1,160 @@
+// Abrir cualquier entrada en el navegador: un CBZ (Koma o normal), una carpeta de imágenes, un EPUB,
+// un PDF, un ACBF, Divina, o un volumen de Mokuro o PanelReader con su JSON. Todo en local: los
+// ficheros se leen bajo demanda con la API de ficheros del navegador, nunca se suben a ningún sitio.
+import {
+  blobSource, findDivinaManifest, importAcbf, importDivina, importEpub, importImages, importMokuro, importPanelReader, importPdf,
+  isEpub, isMokuro, isPanelReaderJson, parseComicInfo, ZipReader,
+  type ComicInfo, type ImportResult, type InputFile, type Manifest, type TranslationFile,
+} from 'koma-js';
+
+/** De dónde salen los datos (para las etiquetas "Detectado en…" del asistente). */
+export type Origin = 'koma' | 'comicinfo' | 'epub' | 'pdf' | 'acbf' | 'divina' | 'mokuro' | 'panelreader' | 'images';
+
+export interface Opened {
+  /** Nombre para mostrar (archivo o carpeta). */
+  name: string;
+  /** Nombre del archivo o carpeta original, para sugerir datos. */
+  fileName: string;
+  origin: Origin;
+  /** El archivo ya era Koma: el asistente parte de sus datos. */
+  isKoma: boolean;
+  manifest: Manifest;
+  files: InputFile[];
+  translations: TranslationFile[];
+  warnings: string[];
+  comicInfo?: ComicInfo;
+}
+
+export class OpenError extends Error {}
+
+/** Un File del navegador como fichero de entrada de koma-js (lectura bajo demanda). */
+const fromFile = (name: string, file: Blob): InputFile => ({
+  name,
+  read: async () => new Uint8Array(await file.arrayBuffer()),
+  readHead: async (n: number) => new Uint8Array(await file.slice(0, n).arrayBuffer()),
+});
+
+const json = async (f: InputFile) => JSON.parse(new TextDecoder().decode(await f.read()));
+const stem = (n: string) => n.replace(/\.[^./]+$/, '');
+
+/** Entradas de un ZIP (CBZ, EPUB, .divina) como ficheros de entrada. */
+async function zipFiles(file: File): Promise<InputFile[]> {
+  const zip = await ZipReader.open(blobSource(file));
+  return zip.names().map((name) => ({ name, read: () => zip.read(name), readHead: (n: number) => zip.readHead(name, n) }));
+}
+
+/** Imágenes y demás ficheros → el importador que corresponde. */
+async function importFiles(files: InputFile[], extras: InputFile[], fileName: string): Promise<{ result: ImportResult; origin: Origin }> {
+  // Ya es Koma: manifiesto y traducciones tal cual.
+  const komaJson = files.find((f) => f.name === 'koma.json');
+  if (komaJson) {
+    const manifest = await json(komaJson) as Manifest;
+    const tFiles = (manifest.translations ?? []).map((t) => t.href).filter(Boolean) as string[];
+    const translations: TranslationFile[] = [];
+    for (const href of tFiles) {
+      const f = files.find((x) => x.name === href);
+      if (f) translations.push(await json(f));
+    }
+    const rest = files.filter((f) => f !== komaJson && !tFiles.includes(f.name));
+    return { result: { manifest, files: rest, warnings: [], extra: translations.map((t, i) => ({ name: tFiles[i], data: t })) }, origin: 'koma' };
+  }
+  if (files.some((f) => /\.acbf$/i.test(f.name))) return { result: await importAcbf(files), origin: 'acbf' };
+  if (isEpub(files)) return { result: await importEpub(files), origin: 'epub' };
+  if (await findDivinaManifest(files)) return { result: await importDivina(files), origin: 'divina' };
+  // Mokuro o PanelReader: su JSON viene al lado del volumen (en el mismo arrastre o selección).
+  for (const x of extras) {
+    let data: unknown;
+    try { data = await json(x); } catch { continue; }
+    if (/\.mokuro$/i.test(x.name) && isMokuro(data)) return { result: await importMokuro(files, data), origin: 'mokuro' };
+    if (/\.json$/i.test(x.name) && isPanelReaderJson(data) && stem(x.name) === stem(fileName)) {
+      return { result: await importPanelReader(files, data, { loadJson: async (n) => { const f = extras.find((e) => e.name === n); if (!f) throw new Error(n); return json(f); } }), origin: 'panelreader' };
+    }
+  }
+  const result = await importImages(files);
+  return { result, origin: files.some((f) => f.name.toLowerCase() === 'comicinfo.xml') ? 'comicinfo' : 'images' };
+}
+
+async function finish(name: string, fileName: string, files: InputFile[], result: ImportResult, origin: Origin): Promise<Opened> {
+  const ciFile = files.find((f) => f.name.toLowerCase() === 'comicinfo.xml');
+  const comicInfo = ciFile ? parseComicInfo(new TextDecoder().decode(await ciFile.read())) : undefined;
+  const translations = (result.extra ?? []).map((e) => e.data as TranslationFile).filter((d) => d && typeof d === 'object' && 'texts' in d);
+  return { name, fileName, origin, isKoma: origin === 'koma', manifest: result.manifest, files: result.files, translations, warnings: result.warnings, comicInfo };
+}
+
+/** Abre un archivo suelto (y, opcionalmente, sus compañeros: el .mokuro o el JSON de PanelReader). */
+export async function openFile(file: File, companions: File[] = []): Promise<Opened> {
+  const name = file.name;
+  const lower = name.toLowerCase();
+  if (/\.(cbr|rar|cb7|7z)$/.test(lower)) {
+    throw new OpenError('Los archivos CBR, RAR y 7z no se pueden abrir en el navegador. Conviértelos antes a CBZ con «koma import archivo.cbr» (o con cualquier programa que descomprima RAR).');
+  }
+  if (lower.endsWith('.pdf')) {
+    const result = await importPdf(blobSource(file));
+    return finish(stem(name), name, result.files, result, 'pdf');
+  }
+  if (lower.endsWith('.acbf')) {
+    const files = [fromFile(name, file), ...companions.map((c) => fromFile(c.webkitRelativePath || c.name, c))];
+    return finish(stem(name), name, files, await importAcbf(files), 'acbf');
+  }
+  if (/\.(cbz|zip|epub|kepub|divina)$/.test(lower)) {
+    const files = await zipFiles(file);
+    const extras = companions.map((c) => fromFile(c.name, c));
+    const { result, origin } = await importFiles(files, extras, name);
+    return finish(stem(name.replace(/\.kepub\.epub$/i, '.epub')), name, files, result, origin);
+  }
+  throw new OpenError(`No sé abrir «${name}». Prueba con un CBZ, un EPUB, un PDF o una carpeta de imágenes.`);
+}
+
+/** Abre una carpeta: lista de ficheros con su ruta relativa ("Tomo 1/001.png"). */
+export async function openFolder(folderName: string, entries: { path: string; file: File }[], companions: File[] = []): Promise<Opened> {
+  // Quita la carpeta raíz de las rutas ("Tomo 1/001.png" → "001.png").
+  const prefix = `${folderName}/`;
+  const files = entries.map((e) => fromFile(e.path.startsWith(prefix) ? e.path.slice(prefix.length) : e.path, e.file));
+  if (!files.length) throw new OpenError('La carpeta está vacía.');
+  const extras = companions.map((c) => fromFile(c.name, c));
+  const { result, origin } = await importFiles(files, extras, folderName);
+  return finish(folderName, folderName, files, result, origin);
+}
+
+/** Recorre lo que se arrastra a la ventana (archivos y carpetas). */
+export async function readDrop(items: DataTransferItemList): Promise<{ files: File[]; folders: { name: string; entries: { path: string; file: File }[] }[] }> {
+  const files: File[] = [];
+  const folders: { name: string; entries: { path: string; file: File }[] }[] = [];
+  const asFile = (e: FileSystemFileEntry) => new Promise<File>((res, rej) => e.file(res, rej));
+  const children = (d: FileSystemDirectoryEntry) => new Promise<FileSystemEntry[]>((res, rej) => {
+    const reader = d.createReader();
+    const all: FileSystemEntry[] = [];
+    const next = () => reader.readEntries((batch) => { if (!batch.length) res(all); else { all.push(...batch); next(); } }, rej);
+    next();
+  });
+  const walk = async (d: FileSystemDirectoryEntry, base: string, out: { path: string; file: File }[]) => {
+    for (const c of await children(d)) {
+      if (c.isDirectory) await walk(c as FileSystemDirectoryEntry, `${base}${c.name}/`, out);
+      else if (c.isFile) out.push({ path: `${base}${c.name}`, file: await asFile(c as FileSystemFileEntry) });
+    }
+  };
+  const entries = [...items].map((i) => i.webkitGetAsEntry?.()).filter(Boolean) as FileSystemEntry[];
+  for (const e of entries) {
+    if (e.isDirectory) {
+      const out: { path: string; file: File }[] = [];
+      await walk(e as FileSystemDirectoryEntry, '', out);
+      folders.push({ name: e.name, entries: out.map((o) => ({ path: `${e.name}/${o.path}`, file: o.file })) });
+    } else if (e.isFile) files.push(await asFile(e as FileSystemFileEntry));
+  }
+  return { files, folders };
+}
+
+/** Decide qué abrir de un conjunto de archivos y carpetas (arrastrados o elegidos). */
+export async function openAny(files: File[], folders: { name: string; entries: { path: string; file: File }[] }[]): Promise<Opened> {
+  const isCompanion = (f: File) => /\.(mokuro|json)$/i.test(f.name);
+  const main = files.filter((f) => !isCompanion(f));
+  const companions = files.filter(isCompanion);
+  if (folders.length === 1 && !main.length) return openFolder(folders[0].name, folders[0].entries, companions);
+  if (main.length === 1 && !folders.length) return openFile(main[0], companions);
+  if (!main.length && !folders.length) throw new OpenError('No hay nada que abrir.');
+  // Varias imágenes sueltas: como una carpeta.
+  if (!folders.length && main.every((f) => /\.(jpe?g|png|webp|gif|avif)$/i.test(f.name))) {
+    return openFolder('Imágenes', main.map((f) => ({ path: f.name, file: f })), companions);
+  }
+  throw new OpenError('Abre un solo cómic cada vez: un archivo o una carpeta.');
+}

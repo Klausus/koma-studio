@@ -1,0 +1,138 @@
+/* Koma Studio: sistema de diseño. Tipografía del sistema (sin descargas: funciona sin conexión),
+   modo claro/oscuro automático, objetivos táctiles amplios y foco siempre visible. */
+:root {
+  --font: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Helvetica Neue", Arial, sans-serif;
+  --font-cjk: "Hiragino Sans", "Noto Sans CJK JP", "Yu Gothic", system-ui, sans-serif;
+
+  --bg: #f6f5f2;
+  --surface: #ffffff;
+  --surface-2: #f0eee9;
+  --ink: #1c1b19;
+  --ink-2: #57534e;
+  --ink-3: #8a857e;
+  --line: #e3e0da;
+  --accent: #e0533d;          /* el rojo de un sello de manga */
+  --accent-ink: #ffffff;
+  --accent-soft: #fdebe7;
+  --ok: #2f8f5b;
+  --ok-soft: #e6f4ec;
+  --warn: #b7791f;
+  --warn-soft: #fdf3e1;
+  --info: #3466c2;
+  --info-soft: #e8eefb;
+  --focus: #3466c2;
+
+  --r-sm: 8px;
+  --r: 12px;
+  --r-lg: 18px;
+  --shadow: 0 1px 2px rgb(0 0 0 / 0.04), 0 4px 16px rgb(0 0 0 / 0.06);
+  --shadow-lg: 0 2px 6px rgb(0 0 0 / 0.05), 0 18px 48px rgb(0 0 0 / 0.10);
+  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --t: 180ms;
+
+  color-scheme: light dark;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #151413;
+    --surface: #1f1e1c;
+    --surface-2: #292825;
+    --ink: #f2efe9;
+    --ink-2: #bdb7ae;
+    --ink-3: #8d877e;
+    --line: #34322e;
+    --accent: #f0684f;
+    --accent-ink: #1a0f0c;
+    --accent-soft: #3a211b;
+    --ok: #5cc38a;
+    --ok-soft: #18301f;
+    --warn: #e0a54a;
+    --warn-soft: #33281a;
+    --info: #7aa2ee;
+    --info-soft: #1c2638;
+    --focus: #7aa2ee;
+    --shadow: 0 1px 2px rgb(0 0 0 / 0.3), 0 4px 16px rgb(0 0 0 / 0.35);
+    --shadow-lg: 0 2px 6px rgb(0 0 0 / 0.3), 0 18px 48px rgb(0 0 0 / 0.5);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root { --t: 0ms; }
+  *, *::before, *::after { animation-duration: 0ms !important; transition-duration: 0ms !important; }
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body {
+  font-family: var(--font);
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--ink);
+  background: var(--bg);
+  -webkit-font-smoothing: antialiased;
+}
+:lang(ja), :lang(zh), :lang(ko) { font-family: var(--font-cjk); }
+
+h1, h2, h3 { line-height: 1.2; margin: 0; letter-spacing: -0.01em; }
+h1 { font-size: 28px; font-weight: 700; }
+h2 { font-size: 22px; font-weight: 650; }
+h3 { font-size: 16px; font-weight: 600; }
+p { margin: 0; }
+.muted { color: var(--ink-2); }
+.small { font-size: 13px; }
+
+:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; border-radius: 6px; }
+
+/* Botones */
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  min-height: 42px; padding: 0 18px;
+  font: inherit; font-weight: 600;
+  border: 1px solid var(--line); border-radius: 999px;
+  background: var(--surface); color: var(--ink);
+  cursor: pointer;
+  transition: background var(--t) var(--ease), transform var(--t) var(--ease), border-color var(--t) var(--ease);
+}
+.btn:hover { background: var(--surface-2); }
+.btn:active { transform: scale(0.98); }
+.btn[disabled] { opacity: 0.5; cursor: not-allowed; }
+.btn.primary { background: var(--accent); border-color: transparent; color: var(--accent-ink); }
+.btn.primary:hover { filter: brightness(1.06); }
+.btn.ghost { background: transparent; border-color: transparent; color: var(--ink-2); }
+.btn.ghost:hover { background: var(--surface-2); color: var(--ink); }
+.btn.small { min-height: 34px; padding: 0 12px; font-size: 14px; }
+
+/* Campos */
+.field { display: grid; gap: 6px; }
+.field > .label { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 14px; }
+.input, .select, .textarea {
+  width: 100%; min-height: 44px; padding: 10px 14px;
+  font: inherit; color: var(--ink);
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-sm);
+  transition: border-color var(--t) var(--ease), box-shadow var(--t) var(--ease);
+}
+.textarea { min-height: 110px; resize: vertical; line-height: 1.55; }
+.input:focus, .select:focus, .textarea:focus { outline: none; border-color: var(--focus); box-shadow: 0 0 0 3px color-mix(in srgb, var(--focus) 25%, transparent); }
+.input.big { font-size: 20px; font-weight: 600; min-height: 52px; }
+.hint { font-size: 13px; color: var(--ink-3); }
+
+/* Fichas (chips) */
+.chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.chip {
+  display: inline-flex; align-items: center; gap: 6px;
+  min-height: 36px; padding: 0 14px;
+  font: inherit; font-size: 14px;
+  border: 1px solid var(--line); border-radius: 999px;
+  background: var(--surface); color: var(--ink); cursor: pointer;
+  transition: all var(--t) var(--ease);
+}
+.chip:hover { border-color: var(--ink-3); }
+.chip[aria-pressed="true"], .chip[aria-checked="true"], .chip.on { background: var(--ink); border-color: var(--ink); color: var(--bg); }
+
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); box-shadow: var(--shadow); }
+
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+@keyframes fade-up { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+.appear { animation: fade-up 260ms var(--ease) both; }

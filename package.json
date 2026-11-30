@@ -1,0 +1,28 @@
+{
+  "name": "koma-studio",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Editor de Koma: viñetas, bocadillos, traducciones y metadatos de cómics, manga y webtoon, en local.",
+  "license": "MIT OR Apache-2.0",
+  "author": "Klausus <koma@klausus.dev>",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "check": "svelte-check --tsconfig ./tsconfig.json",
+    "test": "node --test \"test/**/*.test.ts\""
+  },
+  "dependencies": {
+    "koma-js": "file:../koma-js"
+  },
+  "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "7.3.1",
+    "@tsconfig/svelte": "5.0.9",
+    "@types/node": "22.20.7",
+    "svelte": "5.57.3",
+    "svelte-check": "4.7.8",
+    "typescript": "5.9.3",
+    "vite": "8.3.8"
+  }
+}
