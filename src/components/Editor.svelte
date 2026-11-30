@@ -11,6 +11,7 @@
   import PanelList from './editor/PanelList.svelte';
   import Problems from './editor/Problems.svelte';
   import SaveDialog from './editor/SaveDialog.svelte';
+  import Reader from './reader/Reader.svelte';
   import type { Session } from '../lib/session.svelte.ts';
   import { ValidationContext, type Issue } from '../lib/validate.ts';
   import { pickTarget, saveCbz, saveSidecar, suggestedName, type SaveKind } from '../lib/save.ts';
@@ -34,6 +35,9 @@
   let canvas = $state<Canvas>();
   let help = $state(false);
   let tab = $state<'panels' | 'problems'>('panels');
+  /** Vista de lectura abierta, desde dónde. */
+  let reading = $state<{ page: number; panel?: string }>();
+  const read = () => { reading = { page: ed.current, panel: ed.selected }; };
 
   // --- Validación en vivo ----------------------------------------------------------------------
   // svelte-ignore state_referenced_locally
@@ -187,7 +191,7 @@
   function onkeydown(e: KeyboardEvent) {
     const target = e.target as HTMLElement;
     if (target.closest('input, textarea, select, [contenteditable]')) return;
-    if (saveOpen) return;
+    if (saveOpen || reading) return;
     if (help) { if (e.key === 'Escape' || e.key === '?') { help = false; e.preventDefault(); } return; }
     if (canvas?.isDrafting() && ['Escape', 'Enter', 'Backspace'].includes(e.key)) return;
     const mod = e.metaKey || e.ctrlKey;
@@ -205,6 +209,7 @@
     else if (key === 'e') ed.tool = 'ellipse';
     else if (key === 'p') ed.tool = 'polygon';
     else if (key === 'd') detectHere();
+    else if (key === 'l') read();
     else if (key === '?') help = true;
     else if (key === '+' || key === '=') canvas?.zoomBy(1.25);
     else if (key === '-') canvas?.zoomBy(1 / 1.25);
@@ -241,7 +246,7 @@
   }
 
   const SHORTCUTS: [string, string][] = [
-    ['V', 'Seleccionar y mover'], ['R · E · P', 'Dibujar rectángulo, elipse o polígono'], ['D', 'Detectar viñetas en la página'],
+    ['L', 'Vista de lectura: recorrer el cómic viñeta a viñeta'], ['V', 'Seleccionar y mover'], ['R · E · P', 'Dibujar rectángulo, elipse o polígono'], ['D', 'Detectar viñetas en la página'],
     ['Supr', 'Borrar la viñeta seleccionada'], ['Tab', 'Seleccionar la siguiente viñeta'], ['[  ]', 'Adelantar o retrasar en el orden de lectura'],
     ['Flechas', 'Mover la viñeta (con Mayús, de 10 en 10)'], ['Re Pág · Av Pág', 'Página anterior o siguiente'],
     ['Ctrl+S', 'Guardar (Ctrl+Mayús+S: guardar como)'], ['Ctrl+Z · Ctrl+Mayús+Z', 'Deshacer y rehacer'], ['+ · − · 0', 'Acercar, alejar y ver la página entera'],
@@ -274,6 +279,7 @@
       {/if}
     </span>
     <button class="btn small" onclick={() => onwizard(snapshot())}>Revisar datos</button>
+    <button class="btn small" onclick={read} title="Vista de lectura: comprobar el orden viñeta a viñeta (L)">▶ Leer</button>
     <button class="btn small primary" onclick={quickSave} disabled={!!saving} title="Guardar (Ctrl+S)">Guardar</button>
   </header>
 
@@ -335,6 +341,12 @@
     </details>
   </aside>
 </div>
+
+{#if reading}
+  <Reader doc={snapshot()} fileOf={(i) => fileOf(i)} start={reading}
+    onclose={(page) => { reading = undefined; ed.goTo(page); }}
+    onedit={(page, panel) => { reading = undefined; ed.goTo(page); ed.tool = 'select'; if (panel) ed.selected = panel; }} />
+{/if}
 
 {#if saveOpen}
   <SaveDialog {opened} doc={snapshot()} {issues} initial={session.kind} {saving} error={saveError}
