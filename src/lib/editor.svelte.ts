@@ -16,6 +16,8 @@ export class EditorState {
   doc = $state() as Manifest;
   current = $state(0);
   tool = $state<Tool>('select');
+  /** Sube con cada cambio confirmado (y al deshacer o rehacer): para validar y hacer la copia local. */
+  version = $state(0);
   #selected = $state<string>();
   /** Viñeta seleccionada; al cambiarla se olvida el vértice elegido. */
   get selected() { return this.#selected; }
@@ -62,6 +64,7 @@ export class EditorState {
       .filter((c) => JSON.stringify(c.before) !== JSON.stringify(c.after));
     if (!changes.length) return;
     this.undoStack.push({ changes, label: p.label });
+    this.version++;
     if (this.undoStack.length > 200) this.undoStack.shift();
     this.redoStack = [];
   }
@@ -93,6 +96,7 @@ export class EditorState {
     const s = this.undoStack.pop();
     if (!s) return;
     for (const c of s.changes) this.restore(c.page, c.before);
+    this.version++;
     this.redoStack.push(s);
     if (s.changes.length === 1) this.current = s.changes[0].page;
     this.keepSelection();
@@ -102,6 +106,7 @@ export class EditorState {
     const s = this.redoStack.pop();
     if (!s) return;
     for (const c of s.changes) this.restore(c.page, c.after);
+    this.version++;
     this.undoStack.push(s);
     if (s.changes.length === 1) this.current = s.changes[0].page;
     this.keepSelection();

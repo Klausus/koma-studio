@@ -1,0 +1,41 @@
+// Copia local del trabajo en el navegador (IndexedDB): si se cierra la pestaña sin guardar, al volver
+// a abrir el mismo cómic se ofrece recuperar lo hecho. Nada sale del equipo.
+import type { Manifest } from 'koma-js';
+import type { Opened } from './open.ts';
+
+export interface Recovery { key: string; name: string; savedAt: number; manifest: Manifest }
+
+const DB = 'koma-studio', STORE = 'recovery';
+
+function db(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(DB, 1);
+    req.onupgradeneeded = () => req.result.createObjectStore(STORE, { keyPath: 'key' });
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function tx<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+  const d = await db();
+  try {
+    return await new Promise<T>((resolve, reject) => {
+      const req = fn(d.transaction(STORE, mode).objectStore(STORE));
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+  } finally {
+    d.close();
+  }
+}
+
+/** Identifica el cómic: mismo archivo y mismas páginas. */
+export function recoveryKey(o: Opened): string {
+  const pages = o.manifest.pages;
+  return [o.fileName, o.origin, pages.length, pages[0]?.image ?? '', pages.at(-1)?.image ?? ''].join('|');
+}
+
+// Si el navegador no deja usar IndexedDB (modo privado estricto...), simplemente no hay copia local.
+export const loadRecovery = (key: string) => tx<Recovery | undefined>('readonly', (s) => s.get(key)).catch(() => undefined);
+export const saveRecovery = (r: Recovery) => tx('readwrite', (s) => s.put(r)).then(() => true, () => false);
+export const dropRecovery = (key: string) => tx('readwrite', (s) => s.delete(key)).catch(() => undefined);

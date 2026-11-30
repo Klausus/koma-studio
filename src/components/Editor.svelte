@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import type { Manifest, Panel } from 'koma-js';
   import type { Opened } from '../lib/open.ts';
   import { EditorState } from '../lib/editor.svelte.ts';
@@ -8,9 +9,15 @@
   import Canvas from './editor/Canvas.svelte';
   import Toolbar from './editor/Toolbar.svelte';
   import PanelList from './editor/PanelList.svelte';
+  import Problems from './editor/Problems.svelte';
+  import SaveDialog from './editor/SaveDialog.svelte';
+  import type { Session } from '../lib/session.svelte.ts';
+  import { ValidationContext, type Issue } from '../lib/validate.ts';
+  import { pickTarget, saveCbz, saveSidecar, suggestedName, type SaveKind } from '../lib/save.ts';
+  import { dropRecovery, saveRecovery } from '../lib/recovery.ts';
 
-  let { opened, manifest, onwizard, onclose }: {
-    opened: Opened; manifest: Manifest; onwizard: (doc: Manifest) => void; onclose: () => void;
+  let { opened, manifest, session, onwizard, onclose }: {
+    opened: Opened; manifest: Manifest; session: Session; onwizard: (doc: Manifest) => void; onclose: () => void;
   } = $props();
 
   // El editor trabaja sobre su propia copia; al volver al asistente se la devuelve a la app.
@@ -26,6 +33,89 @@
 
   let canvas = $state<Canvas>();
   let help = $state(false);
+  let tab = $state<'panels' | 'problems'>('panels');
+
+  // --- Validación en vivo ----------------------------------------------------------------------
+  // svelte-ignore state_referenced_locally
+  const vctx = new ValidationContext(opened);
+  let issues = $state.raw<Issue[]>([]);
+  let headsTick = $state(0);
+  const nErrors = $derived(issues.filter((i) => i.level === 'error').length);
+  // Una sola vez: las cabeceras de las imágenes no cambian al editar.
+  $effect(() => {
+    const ctrl = new AbortController();
+    untrack(() => vctx.load(snapshot(), () => setTimeout(() => headsTick++), ctrl.signal)).catch(() => {});
+    return () => ctrl.abort();
+  });
+  $effect(() => {
+    void ed.version; void headsTick;
+    const t = setTimeout(() => { issues = vctx.check(snapshot()); }, 250);
+    return () => clearTimeout(t);
+  });
+
+  // --- Cambios sin guardar y copia local ---------------------------------------------------------
+  let dirty = $state(false);
+  $effect(() => {
+    void ed.version; void session.saved;
+    const t = setTimeout(async () => {
+      const doc = snapshot();
+      dirty = JSON.stringify(doc) !== session.saved;
+      if (!dirty) { session.backupAt = undefined; await dropRecovery(session.key); return; }
+      if (await saveRecovery({ key: session.key, name: opened.name, savedAt: Date.now(), manifest: doc })) session.backupAt = Date.now();
+    }, 600);
+    return () => clearTimeout(t);
+  });
+  $effect(() => {
+    if (!dirty) return;
+    const warn = (e: BeforeUnloadEvent) => { e.preventDefault(); };
+    addEventListener('beforeunload', warn);
+    return () => removeEventListener('beforeunload', warn);
+  });
+  const time = (t?: number) => (t ? new Date(t).toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit' }) : '');
+
+  // --- Guardar -----------------------------------------------------------------------------------
+  let saveOpen = $state(false);
+  let saving = $state<{ done: number; total: number }>();
+  let saveError = $state<string>();
+
+  /** Ctrl+S: si ya se guardó en un fichero y no hay errores, vuelve a guardar ahí sin preguntar. */
+  function quickSave() {
+    if (saving) return;
+    const issuesNow = vctx.check(snapshot());
+    issues = issuesNow;
+    if (session.target?.kind === 'file' && !issuesNow.some((i) => i.level === 'error')) save(session.kind, true);
+    else { saveError = undefined; saveOpen = true; }
+  }
+
+  async function save(kind: SaveKind, again = false) {
+    saveError = undefined;
+    const doc = snapshot();
+    try {
+      const target = again && session.target?.kind === 'file' ? session.target : await pickTarget(suggestedName(opened, kind), kind);
+      if (!target) return;
+      saving = { done: 0, total: kind === 'cbz' ? opened.files.length : 1 };
+      if (kind === 'cbz') await saveCbz(doc, opened, target, (done, total) => { saving = { done, total }; });
+      else await saveSidecar(doc, target);
+      session.saved = JSON.stringify(doc);
+      session.savedAt = Date.now();
+      session.kind = kind;
+      session.target = target.kind === 'file' ? target : undefined;
+      dirty = false;
+      saveOpen = false;
+      ed.toast = { text: target.kind === 'file' ? `Guardado en «${target.name}»` : `Descargado «${target.name}»` };
+    } catch (e) {
+      saveError = `No se ha podido guardar: ${(e as Error).message}`;
+      saveOpen = true;
+    } finally {
+      saving = undefined;
+    }
+  }
+
+  function goTo(page?: number, panel?: string) {
+    if (page === undefined) return;
+    ed.goTo(page);
+    if (panel) ed.selected = panel;
+  }
 
   // --- Detección automática --------------------------------------------------------------------
   let job = $state<{ label: string; done: number; total: number; ctrl: AbortController }>();
@@ -97,13 +187,15 @@
   function onkeydown(e: KeyboardEvent) {
     const target = e.target as HTMLElement;
     if (target.closest('input, textarea, select, [contenteditable]')) return;
+    if (saveOpen) return;
     if (help) { if (e.key === 'Escape' || e.key === '?') { help = false; e.preventDefault(); } return; }
     if (canvas?.isDrafting() && ['Escape', 'Enter', 'Backspace'].includes(e.key)) return;
     const mod = e.metaKey || e.ctrlKey;
     const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
     let handled = true;
 
-    if (mod && key === 'z') e.shiftKey ? ed.redo() : ed.undo();
+    if (mod && key === 's') { if (e.shiftKey) { saveError = undefined; saveOpen = true; } else quickSave(); }
+    else if (mod && key === 'z') e.shiftKey ? ed.redo() : ed.undo();
     else if (mod && key === 'y') ed.redo();
     else if (mod) handled = false;
     // Mayús + R/E/P convierte la viñeta seleccionada en esa forma.
@@ -144,7 +236,7 @@
   });
 
   function close() {
-    if (ed.canUndo && !confirm('Guardar todavía no está disponible: si sales se perderán las viñetas editadas. ¿Salir?')) return;
+    if (dirty && !confirm('Hay cambios sin guardar. Queda una copia en este navegador: podrás recuperarla al volver a abrir el cómic. ¿Salir?')) return;
     onclose();
   }
 
@@ -152,7 +244,7 @@
     ['V', 'Seleccionar y mover'], ['R · E · P', 'Dibujar rectángulo, elipse o polígono'], ['D', 'Detectar viñetas en la página'],
     ['Supr', 'Borrar la viñeta seleccionada'], ['Tab', 'Seleccionar la siguiente viñeta'], ['[  ]', 'Adelantar o retrasar en el orden de lectura'],
     ['Flechas', 'Mover la viñeta (con Mayús, de 10 en 10)'], ['Re Pág · Av Pág', 'Página anterior o siguiente'],
-    ['Ctrl+Z · Ctrl+Mayús+Z', 'Deshacer y rehacer'], ['+ · − · 0', 'Acercar, alejar y ver la página entera'],
+    ['Ctrl+S', 'Guardar (Ctrl+Mayús+S: guardar como)'], ['Ctrl+Z · Ctrl+Mayús+Z', 'Deshacer y rehacer'], ['+ · − · 0', 'Acercar, alejar y ver la página entera'],
     ['Ctrl + rueda', 'Zoom donde está el ratón'], ['Espacio + arrastrar', 'Desplazar la página'],
     ['Mayús + R · E · P', 'Convertir la viñeta en rectángulo, elipse o polígono'],
     ['+ en un lado', 'Arrastrar para añadir un vértice (o doble clic en el borde)'], ['Alt+clic', 'Quitar un vértice'], ['Esc', 'Cancelar o deseleccionar'],
@@ -169,8 +261,20 @@
       {#if md.unit?.number}<span class="muted">· {md.unit.type === 'volume' ? 'Tomo' : md.unit.type === 'chapter' ? 'Capítulo' : 'Nº'} {md.unit.number}</span>{/if}
     </div>
     <div class="spacer"></div>
-    <span class="small muted">Página {ed.current + 1} de {pages.length}</span>
+    <button class="valid small" class:bad={nErrors} class:warn={!nErrors && issues.length} onclick={() => (tab = 'problems')}
+      title="Comprobación según la especificación Koma">
+      {nErrors ? `${nErrors} error${nErrors === 1 ? '' : 'es'}` : issues.length ? `Válido · ${issues.length} aviso${issues.length === 1 ? '' : 's'}` : '✓ Válido'}
+    </button>
+    <span class="state small muted" aria-live="polite"
+      title={dirty && session.backupAt ? `Copia en este navegador a las ${time(session.backupAt)}, por si se cierra la pestaña` : undefined}>
+      {#if saving}Guardando…
+      {:else if dirty}<span class="dot" aria-hidden="true"></span>Sin guardar{session.backupAt ? ' · copia local' : ''}
+      {:else if session.savedAt}Guardado a las {time(session.savedAt)}
+      {:else if session.saved}Sin cambios
+      {/if}
+    </span>
     <button class="btn small" onclick={() => onwizard(snapshot())}>Revisar datos</button>
+    <button class="btn small primary" onclick={quickSave} disabled={!!saving} title="Guardar (Ctrl+S)">Guardar</button>
   </header>
 
   <nav class="thumbs" aria-label="Páginas" bind:this={thumbs}>
@@ -208,7 +312,17 @@
   </main>
 
   <aside class="side">
-    <PanelList {ed} file={fileOf(ed.current)} busy={!!job} ondetect={detectHere} ondetectall={detectEmpty} />
+    <div class="tabs" role="tablist">
+      <button role="tab" aria-selected={tab === 'panels'} onclick={() => (tab = 'panels')}>Viñetas</button>
+      <button role="tab" aria-selected={tab === 'problems'} onclick={() => (tab = 'problems')}>
+        Problemas {#if issues.length}<span class="badge" class:bad={nErrors}>{issues.length}</span>{/if}
+      </button>
+    </div>
+    {#if tab === 'panels'}
+      <PanelList {ed} file={fileOf(ed.current)} busy={!!job} ondetect={detectHere} ondetectall={detectEmpty} />
+    {:else}
+      <Problems {issues} doc={ed.doc} ongo={goTo} />
+    {/if}
     <details class="ficha">
       <summary>Ficha</summary>
       <dl>
@@ -221,6 +335,11 @@
     </details>
   </aside>
 </div>
+
+{#if saveOpen}
+  <SaveDialog {opened} doc={snapshot()} {issues} initial={session.kind} {saving} error={saveError}
+    onsave={(k) => save(k)} onclose={() => (saveOpen = false)} onproblems={() => { saveOpen = false; tab = 'problems'; }} />
+{/if}
 
 {#if help}
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
@@ -239,6 +358,16 @@
   .bar { grid-column: 1 / -1; display: flex; align-items: center; gap: 12px; padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--surface); }
   .title { display: flex; gap: 6px; align-items: baseline; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .spacer { flex: 1; }
+  .valid { padding: 4px 10px; border: 0; border-radius: 999px; font: inherit; font-weight: 700; cursor: pointer; color: #1d7a45; background: color-mix(in srgb, #2e9d5b 14%, transparent); }
+  .valid.warn { color: #9a6408; background: color-mix(in srgb, #d08a12 16%, transparent); }
+  .valid.bad { color: var(--accent); background: var(--accent-soft); }
+  .state { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+  .state .dot { width: 8px; height: 8px; border-radius: 50%; background: #d08a12; }
+  .tabs { display: flex; gap: 2px; padding: 2px; border-radius: 10px; background: var(--surface-2); }
+  .tabs button { flex: 1; display: inline-flex; justify-content: center; align-items: center; gap: 6px; padding: 7px; border: 0; border-radius: 8px; background: none; color: var(--ink-2); font: inherit; font-size: 14px; font-weight: 700; cursor: pointer; }
+  .tabs button[aria-selected="true"] { background: var(--surface); color: var(--ink); box-shadow: 0 1px 2px rgb(0 0 0 / 0.12); }
+  .badge { min-width: 20px; padding: 0 6px; border-radius: 999px; font-size: 11px; color: #fff; background: #d08a12; }
+  .badge.bad { background: var(--accent); }
   .thumbs { overflow-y: auto; min-height: 0; padding: 12px; display: flex; flex-direction: column; gap: 10px; border-right: 1px solid var(--line); background: var(--surface); }
   .chapter { margin-top: 6px; font-weight: 700; color: var(--accent); }
   .thumb { position: relative; display: block; flex: none; width: 100%; padding: 0; border: 2px solid transparent; border-radius: 6px; overflow: hidden; aspect-ratio: 2 / 3; background: var(--surface-2); cursor: pointer; }

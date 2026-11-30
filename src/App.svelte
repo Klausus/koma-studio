@@ -5,15 +5,19 @@
   import { openAny, readDrop, OpenError, type Opened } from './lib/open.ts';
   import { applyDraft, buildDraft, type Draft } from './lib/draft.ts';
   import { releaseImages } from './lib/images.ts';
+  import { dropRecovery, loadRecovery, recoveryKey, type Recovery } from './lib/recovery.ts';
+  import { Session } from './lib/session.svelte.ts';
   import type { Manifest } from 'koma-js';
 
-  type Screen = 'home' | 'opening' | 'wizard' | 'editor';
+  type Screen = 'home' | 'opening' | 'recover' | 'wizard' | 'editor';
   let screen = $state<Screen>('home');
   // Lo abierto no cambia: sin reactividad profunda (es grande: páginas y ficheros).
   let opened = $state.raw<Opened>();
   let draft = $state.raw<Draft>();
   // Lo que se edita (datos del asistente + viñetas del editor); se sustituye entero, nunca se muta.
   let manifest = $state.raw<Manifest>();
+  let session = $state.raw<Session>();
+  let recovery = $state.raw<Recovery>();
   let error = $state<string>();
   let openingName = $state('');
   let dragging = $state(false);
@@ -28,7 +32,12 @@
       opened = o;
       manifest = o.manifest;
       draft = buildDraft(o);
-      screen = 'wizard';
+      // Lo que ya hay en el disco: el koma.json del archivo, si era Koma.
+      const key = recoveryKey(o);
+      session = new Session(key, o.isKoma ? JSON.stringify(o.manifest) : undefined);
+      const rec = await loadRecovery(key);
+      if (rec && JSON.stringify(rec.manifest) !== JSON.stringify(o.manifest)) { recovery = rec; screen = 'recover'; }
+      else screen = 'wizard';
     } catch (e) {
       error = e instanceof OpenError ? e.message : `No se ha podido abrir: ${(e as Error).message}`;
       screen = 'home';
@@ -40,6 +49,21 @@
     draft = d;
     screen = 'editor';
   }
+
+  /** Seguir con lo que quedó en la copia local: directamente al editor, con sus datos en el asistente. */
+  function recover() {
+    manifest = recovery!.manifest;
+    draft = buildDraft({ ...opened!, manifest: recovery!.manifest, isKoma: true });
+    recovery = undefined;
+    screen = 'editor';
+  }
+  async function discard() {
+    await dropRecovery(session!.key);
+    recovery = undefined;
+    screen = 'wizard';
+  }
+  const when = (t: number) => new Date(t).toLocaleString('es', { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
+  const panelCount = (m: Manifest) => m.pages.reduce((n, p) => n + (p.panels?.length ?? 0), 0);
 
   async function onDrop(ev: DragEvent) {
     ev.preventDefault();
@@ -65,10 +89,21 @@
     <h2>Leyendo «{openingName}»</h2>
     <p class="muted">Buscamos páginas, capítulos y metadatos. Nada sale de tu equipo.</p>
   </main>
+{:else if screen === 'recover' && opened && recovery}
+  <main class="recover">
+    <div class="card appear">
+      <h2>Tienes trabajo sin guardar</h2>
+      <p>De «{opened.name}», del {when(recovery.savedAt)}: {panelCount(recovery.manifest)} viñetas y los datos que confirmaste. Se quedó como copia en este navegador.</p>
+      <div class="actions">
+        <button class="btn ghost" onclick={discard}>Empezar de cero</button>
+        <button class="btn primary" onclick={recover}>Recuperar y seguir</button>
+      </div>
+    </div>
+  </main>
 {:else if screen === 'wizard' && opened && draft}
   <Wizard {opened} {draft} onfinish={finishWizard} oncancel={() => { screen = 'home'; }} />
-{:else if screen === 'editor' && opened && manifest && draft}
-  <Editor {opened} {manifest} onwizard={(doc) => { manifest = doc; screen = 'wizard'; }} onclose={() => { screen = 'home'; }} />
+{:else if screen === 'editor' && opened && manifest && draft && session}
+  <Editor {opened} {manifest} {session} onwizard={(doc) => { manifest = doc; screen = 'wizard'; }} onclose={() => { screen = 'home'; }} />
 {/if}
 
 {#if dragging}
@@ -76,6 +111,10 @@
 {/if}
 
 <style>
+  .recover { min-height: 100vh; display: grid; place-items: center; padding: 24px; }
+  .recover .card { max-width: 520px; padding: 28px; display: grid; gap: 12px; }
+  .recover h2, .recover p { margin: 0; }
+  .recover .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
   .opening { min-height: 100vh; display: grid; place-content: center; justify-items: center; gap: 12px; text-align: center; padding: 24px; }
   .spinner { width: 44px; height: 44px; border-radius: 50%; border: 4px solid var(--line); border-top-color: var(--accent); animation: spin 0.9s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }

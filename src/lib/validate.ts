@@ -1,0 +1,73 @@
+// Validación en vivo con el validador de referencia de koma (el mismo que usa la línea de órdenes):
+// esquemas y reglas S1–S23 sobre el documento tal como se guardaría.
+import { validatePackage, type Issue } from 'koma-validate';
+import { buildComicInfo, type InputFile, type Manifest, type TranslationFile } from 'koma-js';
+import type { Opened } from './open.ts';
+
+export type { Issue };
+
+const enc = new TextEncoder();
+const HEAD = 64 * 1024;
+
+/** Lo que hace falta del cómic abierto, preparado una vez: cabeceras de las imágenes y ComicInfo original. */
+export class ValidationContext {
+  heads = new Map<string, Uint8Array>();
+  originalComicInfo?: string;
+  private files: Set<string>;
+
+  constructor(private opened: Opened) {
+    this.files = new Set(['koma.json', ...opened.files.map((f) => f.name), ...opened.extra.map((e) => e.name)]);
+  }
+
+  /** Lee el principio de cada imagen de página (para comprobar sus medidas). */
+  async load(doc: Manifest, onProgress?: () => void, signal?: AbortSignal) {
+    const ci = this.opened.files.find((f) => f.name.toLowerCase() === 'comicinfo.xml');
+    if (ci) this.originalComicInfo = new TextDecoder().decode(await ci.read());
+    const byName = new Map<string, InputFile>(this.opened.files.map((f) => [f.name, f]));
+    let n = 0;
+    for (const p of doc.pages) {
+      if (signal?.aborted) return;
+      const f = byName.get(p.image);
+      if (!f || this.heads.has(p.image)) continue;
+      const head = f.readHead ? await f.readHead(HEAD) : (await f.read()).subarray(0, HEAD);
+      this.heads.set(p.image, head);
+      if (++n % 40 === 0) onProgress?.();
+    }
+    onProgress?.();
+  }
+
+  check(doc: Manifest): Issue[] {
+    const extra = new Map(this.opened.extra.map((e) => [e.name, e.data]));
+    const translations = this.opened.extra.map((e) => e.data as TranslationFile).filter((d) => d && typeof d === 'object' && 'texts' in d);
+    const { issues } = validatePackage({
+      label: this.opened.name,
+      manifestFile: 'koma.json',
+      manifest: enc.encode(JSON.stringify(doc)),
+      read: (path) => (extra.has(path) ? enc.encode(JSON.stringify(extra.get(path))) : undefined),
+      // Solo se tiene el principio de la imagen: si no basta para saber sus medidas, no se comprueban.
+      readHead: (path) => this.heads.get(path),
+      files: this.files,
+      manifestOnly: false,
+      externalTranslations: [],
+      // El ComicInfo.xml que se escribiría al guardar.
+      comicInfo: buildComicInfo(doc, translations, this.originalComicInfo),
+    });
+    return issues;
+  }
+}
+
+/** A qué parte del cómic se refiere un problema (para llevar allí al pulsarlo). */
+export function locate(issue: Issue, doc: Manifest): { page?: number; panel?: string; label: string } {
+  const m = /^\/pages\/(\d+)(?:\/panels\/(\d+))?(?:\/texts\/(\d+))?/.exec(issue.path);
+  if (m) {
+    const page = Number(m[1]);
+    const pg = doc.pages[page];
+    const panelIndex = m[2] !== undefined ? Number(m[2]) : undefined;
+    const panel = panelIndex !== undefined ? pg?.panels?.[panelIndex]?.id : undefined;
+    return { page, panel, label: `Página ${page + 1}${panelIndex !== undefined ? ` · viñeta ${panelIndex + 1}` : m[3] !== undefined ? ` · texto ${Number(m[3]) + 1}` : ''}` };
+  }
+  if (issue.path.startsWith('/metadata')) return { label: 'Ficha' };
+  if (issue.path.startsWith('/contents')) return { label: 'Capítulos' };
+  if (issue.path.startsWith('/translations')) return { label: 'Idiomas' };
+  return { label: issue.file === 'koma.json' ? 'General' : issue.file };
+}

@@ -21,6 +21,10 @@ export interface Opened {
   manifest: Manifest;
   files: InputFile[];
   translations: TranslationFile[];
+  /** Ficheros JSON que acompañan al manifiesto (traducciones), con su nombre dentro del CBZ. */
+  extra: { name: string; data: unknown }[];
+  /** Si se abrió un CBZ: sus entradas (para saber si vale un manifiesto externo junto a él). */
+  cbzEntries?: string[];
   warnings: string[];
   comicInfo?: ComicInfo;
 }
@@ -74,11 +78,11 @@ async function importFiles(files: InputFile[], extras: InputFile[], fileName: st
   return { result, origin: files.some((f) => f.name.toLowerCase() === 'comicinfo.xml') ? 'comicinfo' : 'images' };
 }
 
-async function finish(name: string, fileName: string, files: InputFile[], result: ImportResult, origin: Origin): Promise<Opened> {
+async function finish(name: string, fileName: string, files: InputFile[], result: ImportResult, origin: Origin, cbzEntries?: string[]): Promise<Opened> {
   const ciFile = files.find((f) => f.name.toLowerCase() === 'comicinfo.xml');
   const comicInfo = ciFile ? parseComicInfo(new TextDecoder().decode(await ciFile.read())) : undefined;
   const translations = (result.extra ?? []).map((e) => e.data as TranslationFile).filter((d) => d && typeof d === 'object' && 'texts' in d);
-  return { name, fileName, origin, isKoma: origin === 'koma', manifest: result.manifest, files: result.files, translations, warnings: result.warnings, comicInfo };
+  return { name, fileName, origin, isKoma: origin === 'koma', manifest: result.manifest, files: result.files, translations, extra: result.extra ?? [], cbzEntries, warnings: result.warnings, comicInfo };
 }
 
 /** Abre un archivo suelto (y, opcionalmente, sus compañeros: el .mokuro o el JSON de PanelReader). */
@@ -100,7 +104,8 @@ export async function openFile(file: File, companions: File[] = []): Promise<Ope
     const files = await zipFiles(file);
     const extras = companions.map((c) => fromFile(c.name, c));
     const { result, origin } = await importFiles(files, extras, name);
-    return finish(stem(name.replace(/\.kepub\.epub$/i, '.epub')), name, files, result, origin);
+    const cbz = /\.(cbz|zip)$/.test(lower) ? files.map((f) => f.name) : undefined;
+    return finish(stem(name.replace(/\.kepub\.epub$/i, '.epub')), name, files, result, origin, cbz);
   }
   throw new OpenError(`No sé abrir «${name}». Prueba con un CBZ, un EPUB, un PDF o una carpeta de imágenes.`);
 }
