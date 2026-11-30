@@ -12,7 +12,8 @@
   // Lo abierto no cambia: sin reactividad profunda (es grande: páginas y ficheros).
   let opened = $state.raw<Opened>();
   let draft = $state.raw<Draft>();
-  let manifest = $state<Manifest>();
+  // Lo que se edita (datos del asistente + viñetas del editor); se sustituye entero, nunca se muta.
+  let manifest = $state.raw<Manifest>();
   let error = $state<string>();
   let openingName = $state('');
   let dragging = $state(false);
@@ -35,7 +36,7 @@
   }
 
   function finishWizard(d: Draft) {
-    manifest = applyDraft(opened!.manifest, d);
+    manifest = applyDraft(manifest ?? opened!.manifest, d);
     draft = d;
     screen = 'editor';
   }
@@ -67,7 +68,7 @@
 {:else if screen === 'wizard' && opened && draft}
   <Wizard {opened} {draft} onfinish={finishWizard} oncancel={() => { screen = 'home'; }} />
 {:else if screen === 'editor' && opened && manifest && draft}
-  <Editor {opened} {manifest} onwizard={() => { screen = 'wizard'; }} onclose={() => { screen = 'home'; }} />
+  <Editor {opened} {manifest} onwizard={(doc) => { manifest = doc; screen = 'wizard'; }} onclose={() => { screen = 'home'; }} />
 {/if}
 
 {#if dragging}

@@ -1,69 +1,231 @@
 <script lang="ts">
-  import type { Manifest } from 'koma-js';
+  import type { Manifest, Panel } from 'koma-js';
   import type { Opened } from '../lib/open.ts';
+  import { EditorState } from '../lib/editor.svelte.ts';
+  import { detectPage, detectStrip } from '../lib/detect.ts';
   import { categoryLabel, genreLabel, langName } from '../lib/labels.ts';
   import PageImage from './ui/PageImage.svelte';
+  import Canvas from './editor/Canvas.svelte';
+  import Toolbar from './editor/Toolbar.svelte';
+  import PanelList from './editor/PanelList.svelte';
 
-  let { opened, manifest, onwizard, onclose }: { opened: Opened; manifest: Manifest; onwizard: () => void; onclose: () => void } = $props();
-  let current = $state(0);
-  const pages = $derived(manifest.pages);
+  let { opened, manifest, onwizard, onclose }: {
+    opened: Opened; manifest: Manifest; onwizard: (doc: Manifest) => void; onclose: () => void;
+  } = $props();
+
+  // El editor trabaja sobre su propia copia; al volver al asistente se la devuelve a la app.
+  // svelte-ignore state_referenced_locally
+  const ed = new EditorState(manifest);
+  const pages = $derived(ed.doc.pages);
+  const md = $derived(ed.doc.metadata ?? {});
+  const scrolled = $derived(md.layout === 'scrolled');
   const fileOf = (i: number) => opened.files.find((f) => f.name === pages[i]?.image);
-  const md = $derived(manifest.metadata ?? {});
   const first = (t?: Record<string, string>) => (t ? Object.values(t)[0] : undefined);
-  const chapterAt = (i: number) => manifest.contents?.find((c) => c.start === pages[i]?.id);
-  const rtl = $derived(md.readingDirection === 'rtl');
+  const chapterAt = (i: number) => ed.doc.contents?.find((c) => c.start === pages[i]?.id);
+  const snapshot = () => $state.snapshot(ed.doc) as Manifest;
 
-  function onkeydown(e: KeyboardEvent) {
-    if ((e.target as HTMLElement).closest('input, textarea, select')) return;
-    const fwd = rtl ? 'ArrowLeft' : 'ArrowRight', back = rtl ? 'ArrowRight' : 'ArrowLeft';
-    if (e.key === fwd || e.key === 'PageDown') { current = Math.min(pages.length - 1, current + 1); e.preventDefault(); }
-    if (e.key === back || e.key === 'PageUp') { current = Math.max(0, current - 1); e.preventDefault(); }
+  let canvas = $state<Canvas>();
+  let help = $state(false);
+
+  // --- Detección automática --------------------------------------------------------------------
+  let job = $state<{ label: string; done: number; total: number; ctrl: AbortController }>();
+
+  async function run(label: string, indexes: number[], work: (signal: AbortSignal, found: Map<number, Panel[]>) => Promise<void>) {
+    if (job || !indexes.length) return;
+    const ctrl = new AbortController();
+    job = { label, done: 0, total: indexes.length, ctrl };
+    const found = new Map<number, Panel[]>();
+    try {
+      await work(ctrl.signal, found);
+    } catch (e) {
+      if ((e as Error).name !== 'AbortError') ed.toast = { text: `No se ha podido detectar: ${(e as Error).message}` };
+    }
+    const cancelled = ctrl.signal.aborted;
+    job = undefined;
+    // Lo detectado se aplica de una vez: un solo «deshacer» lo quita todo.
+    ed.replacePanels(found, label);
+    const n = [...found.values()].reduce((a, v) => a + v.length, 0);
+    if (found.size) ed.toast = { text: `${cancelled ? 'Detección parada. ' : ''}${n} viñeta${n === 1 ? '' : 's'} en ${found.size} página${found.size === 1 ? '' : 's'}`, undo: true };
+    else if (cancelled) ed.toast = { text: 'Detección cancelada' };
+    else if (!ed.toast) ed.toast = { text: 'No se han encontrado viñetas: dibújalas con R, E o P' };
   }
+
+  const dir = (): 'rtl' | 'ltr' => (ed.rtl ? 'rtl' : 'ltr');
+
+  async function detectHere() {
+    if (scrolled) return detectWholeStrip();
+    const i = ed.current, f = fileOf(i);
+    if (!f) return;
+    await run('detectar viñetas', [i], async (_s, found) => {
+      found.set(i, await detectPage(pages[i], f, dir()));
+      job!.done = 1;
+    });
+  }
+
+  async function detectEmpty() {
+    const todo = pages.map((p, i) => (p.panels?.length ? -1 : i)).filter((i) => i >= 0);
+    await run('detectar en todas las páginas', todo, async (signal, found) => {
+      for (const i of todo) {
+        if (signal.aborted) break;
+        const f = fileOf(i);
+        if (f) {
+          const panels = await detectPage(pages[i], f, dir());
+          if (panels.length) found.set(i, panels);
+        }
+        if (job) job.done++;
+      }
+    });
+  }
+
+  async function detectWholeStrip() {
+    const all = pages.map((_, i) => i);
+    await run('detectar en la tira', all, async (signal, found) => {
+      const res = await detectStrip(snapshot().pages, (p) => opened.files.find((f) => f.name === p.image), (d) => { if (job) job.done = d; }, signal);
+      res.pages.forEach((p, i) => { if (p.panels?.length || pages[i].panels?.length) found.set(i, p.panels ?? []); });
+    });
+  }
+
+  // --- Avisos --------------------------------------------------------------------------------
+  $effect(() => {
+    if (!ed.toast) return;
+    const t = ed.toast;
+    const id = setTimeout(() => { if (ed.toast === t) ed.toast = undefined; }, t.undo ? 6000 : 3500);
+    return () => clearTimeout(id);
+  });
+
+  // --- Teclado -------------------------------------------------------------------------------
+  function onkeydown(e: KeyboardEvent) {
+    const target = e.target as HTMLElement;
+    if (target.closest('input, textarea, select, [contenteditable]')) return;
+    if (help) { if (e.key === 'Escape' || e.key === '?') { help = false; e.preventDefault(); } return; }
+    if (canvas?.isDrafting() && ['Escape', 'Enter', 'Backspace'].includes(e.key)) return;
+    const mod = e.metaKey || e.ctrlKey;
+    const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+    let handled = true;
+
+    if (mod && key === 'z') e.shiftKey ? ed.redo() : ed.undo();
+    else if (mod && key === 'y') ed.redo();
+    else if (mod) handled = false;
+    else if (key === 'v') ed.tool = 'select';
+    else if (key === 'r') ed.tool = 'rect';
+    else if (key === 'e') ed.tool = 'ellipse';
+    else if (key === 'p') ed.tool = 'polygon';
+    else if (key === 'd') detectHere();
+    else if (key === '?') help = true;
+    else if (key === '+' || key === '=') canvas?.zoomBy(1.25);
+    else if (key === '-') canvas?.zoomBy(1 / 1.25);
+    else if (key === '0') canvas?.fitPage();
+    else if (key === 'Escape') { if (ed.tool !== 'select') ed.tool = 'select'; else ed.selected = undefined; }
+    else if ((key === 'Delete' || key === 'Backspace') && ed.selected) ed.remove();
+    else if (key === 'Tab' && ed.panels.length) ed.cycle(e.shiftKey ? -1 : 1);
+    else if ((key === '[' || key === ']') && ed.selected) {
+      const i = ed.panels.findIndex((v) => v.id === ed.selected);
+      ed.move(ed.selected, i + (key === '[' ? -1 : 1));
+    } else if (key.startsWith('Arrow') && ed.selected) {
+      const step = e.shiftKey ? 10 : 1;
+      ed.nudge(key === 'ArrowLeft' ? -step : key === 'ArrowRight' ? step : 0, key === 'ArrowUp' ? -step : key === 'ArrowDown' ? step : 0);
+    } else if (key === 'PageDown' || key === (ed.rtl ? 'ArrowLeft' : 'ArrowRight') || (key === 'ArrowDown' && scrolled)) ed.goTo(ed.current + 1);
+    else if (key === 'PageUp' || key === (ed.rtl ? 'ArrowRight' : 'ArrowLeft') || (key === 'ArrowUp' && scrolled)) ed.goTo(ed.current - 1);
+    else handled = false;
+    if (handled) e.preventDefault();
+  }
+
+  // La miniatura actual, siempre a la vista.
+  let thumbs = $state<HTMLElement>();
+  $effect(() => {
+    const el = thumbs?.querySelector<HTMLElement>(`[data-i="${ed.current}"]`);
+    el?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  });
+
+  function close() {
+    if (ed.canUndo && !confirm('Guardar todavía no está disponible: si sales se perderán las viñetas editadas. ¿Salir?')) return;
+    onclose();
+  }
+
+  const SHORTCUTS: [string, string][] = [
+    ['V', 'Seleccionar y mover'], ['R · E · P', 'Dibujar rectángulo, elipse o polígono'], ['D', 'Detectar viñetas en la página'],
+    ['Supr', 'Borrar la viñeta seleccionada'], ['Tab', 'Seleccionar la siguiente viñeta'], ['[  ]', 'Adelantar o retrasar en el orden de lectura'],
+    ['Flechas', 'Mover la viñeta (con Mayús, de 10 en 10)'], ['Re Pág · Av Pág', 'Página anterior o siguiente'],
+    ['Ctrl+Z · Ctrl+Mayús+Z', 'Deshacer y rehacer'], ['+ · − · 0', 'Acercar, alejar y ver la página entera'],
+    ['Ctrl + rueda', 'Zoom donde está el ratón'], ['Espacio + arrastrar', 'Desplazar la página'],
+    ['Doble clic', 'Añadir un vértice al polígono (Alt+clic lo quita)'], ['Esc', 'Cancelar o deseleccionar'],
+  ];
 </script>
 
 <svelte:window {onkeydown} />
 
 <div class="editor">
   <header class="bar">
-    <button class="btn ghost small" onclick={onclose}>← Inicio</button>
+    <button class="btn ghost small" onclick={close}>← Inicio</button>
     <div class="title">
       <strong>{first(md.series?.title) ?? opened.name}</strong>
       {#if md.unit?.number}<span class="muted">· {md.unit.type === 'volume' ? 'Tomo' : md.unit.type === 'chapter' ? 'Capítulo' : 'Nº'} {md.unit.number}</span>{/if}
     </div>
     <div class="spacer"></div>
-    <button class="btn small" onclick={onwizard}>Revisar datos</button>
+    <span class="small muted">Página {ed.current + 1} de {pages.length}</span>
+    <button class="btn small" onclick={() => onwizard(snapshot())}>Revisar datos</button>
   </header>
 
-  <nav class="thumbs" aria-label="Páginas">
+  <nav class="thumbs" aria-label="Páginas" bind:this={thumbs}>
     {#each pages as p, i (p.id)}
       {#if chapterAt(i)}<div class="chapter small">{first(chapterAt(i)!.title) ?? `${chapterAt(i)!.type} ${chapterAt(i)!.number ?? ''}`}</div>{/if}
-      <button class="thumb" class:on={i === current} class:spread={p.spread} onclick={() => (current = i)} aria-label="Página {i + 1}" aria-current={i === current ? 'page' : undefined}>
-        <PageImage file={fileOf(i)} alt="" fit={md.layout === 'scrolled' ? 'cover' : 'contain'} />
+      <button class="thumb" data-i={i} class:on={i === ed.current} class:spread={p.spread} onclick={() => ed.goTo(i)} aria-label="Página {i + 1}, {p.panels?.length ?? 0} viñetas" aria-current={i === ed.current ? 'page' : undefined}>
+        <PageImage file={fileOf(i)} alt="" fit={scrolled ? 'cover' : 'contain'} />
         <span class="n">{i + 1}</span>
+        {#if p.panels?.length}<span class="pc" title="{p.panels.length} viñetas">▦ {p.panels.length}</span>{/if}
       </button>
     {/each}
   </nav>
 
-  <main class="stage" aria-label="Página {current + 1}">
-    <div class="page"><PageImage file={fileOf(current)} alt="Página {current + 1}" /></div>
-    <p class="small muted hint">Página {current + 1} de {pages.length} · usa las flechas del teclado ({rtl ? '← avanza' : '→ avanza'})</p>
+  <main class="stage">
+    <div class="tools">
+      <Toolbar {ed} busy={!!job} ondetect={detectHere} onzoom={(f) => canvas?.zoomBy(f)} onfit={() => canvas?.fitPage()} onhelp={() => (help = true)} />
+    </div>
+    <div class="canvas"><Canvas bind:this={canvas} {ed} file={fileOf(ed.current)} /></div>
+    {#if job}
+      <div class="job card appear" role="status">
+        <div class="spinner" aria-hidden="true"></div>
+        <div class="grow">
+          <strong class="small">Buscando viñetas… {job.done} de {job.total}</strong>
+          <div class="bar-track"><div class="bar-fill" style:width="{(job.done / job.total) * 100}%"></div></div>
+        </div>
+        <button class="btn small ghost" onclick={() => job?.ctrl.abort()}>Parar</button>
+      </div>
+    {/if}
+    {#if ed.toast}
+      <div class="toast appear" role="status" aria-live="polite">
+        <span>{ed.toast.text}</span>
+        {#if ed.toast.undo && ed.canUndo}<button onclick={() => { ed.undo(); }}>Deshacer</button>{/if}
+      </div>
+    {/if}
   </main>
 
-  <aside class="panel">
-    <h3>Ficha</h3>
-    <dl>
-      <dt>Lectura</dt><dd>{rtl ? 'Derecha a izquierda' : 'Izquierda a derecha'} · {md.layout === 'scrolled' ? 'tira vertical' : 'por páginas'}</dd>
-      {#if md.categories?.length}<dt>Tipo</dt><dd>{md.categories.map(categoryLabel).join(', ')}</dd>{/if}
-      {#if manifest.translations?.length}<dt>Idioma</dt><dd>{manifest.translations.map((t) => langName(t.lang)).join(', ')}</dd>{/if}
-      {#if md.genres?.length}<dt>Géneros</dt><dd>{md.genres.map(genreLabel).join(', ')}</dd>{/if}
-      <dt>Capítulos</dt><dd>{manifest.contents?.length ?? 0}</dd>
-    </dl>
-    <div class="soon card">
-      <strong>Próximamente aquí</strong>
-      <p class="small muted">Viñetas, bocadillos, traducciones y guardar. Es el siguiente paso del editor.</p>
-    </div>
+  <aside class="side">
+    <PanelList {ed} file={fileOf(ed.current)} busy={!!job} ondetect={detectHere} ondetectall={detectEmpty} />
+    <details class="ficha">
+      <summary>Ficha</summary>
+      <dl>
+        <dt>Lectura</dt><dd>{ed.rtl ? 'Derecha a izquierda' : 'Izquierda a derecha'} · {scrolled ? 'tira vertical' : 'por páginas'}</dd>
+        {#if md.categories?.length}<dt>Tipo</dt><dd>{md.categories.map(categoryLabel).join(', ')}</dd>{/if}
+        {#if ed.doc.translations?.length}<dt>Idioma</dt><dd>{ed.doc.translations.map((t) => langName(t.lang)).join(', ')}</dd>{/if}
+        {#if md.genres?.length}<dt>Géneros</dt><dd>{md.genres.map(genreLabel).join(', ')}</dd>{/if}
+        <dt>Capítulos</dt><dd>{ed.doc.contents?.length ?? 0}</dd>
+      </dl>
+    </details>
   </aside>
 </div>
+
+{#if help}
+  <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+  <div class="modal-bg" onclick={() => (help = false)}>
+    <div class="modal card appear" role="dialog" aria-modal="true" aria-label="Atajos de teclado" tabindex="-1" onclick={(e) => e.stopPropagation()}>
+      <header><h3>Atajos de teclado</h3><button class="btn small ghost" onclick={() => (help = false)}>Cerrar</button></header>
+      <dl class="keys">
+        {#each SHORTCUTS as [k, d]}<dt><kbd>{k}</kbd></dt><dd>{d}</dd>{/each}
+      </dl>
+    </div>
+  </div>
+{/if}
 
 <style>
   .editor { display: grid; grid-template-columns: 132px 1fr 300px; grid-template-rows: auto 1fr; height: 100vh; }
@@ -75,14 +237,30 @@
   .thumb { position: relative; display: block; flex: none; width: 100%; padding: 0; border: 2px solid transparent; border-radius: 6px; overflow: hidden; aspect-ratio: 2 / 3; background: var(--surface-2); cursor: pointer; }
   .thumb.spread { aspect-ratio: 4 / 3; }
   .thumb.on { border-color: var(--accent); }
-  .thumb .n { position: absolute; right: 4px; bottom: 4px; padding: 0 6px; border-radius: 999px; background: rgb(0 0 0 / 0.6); color: #fff; font-size: 11px; font-weight: 700; }
-  .stage { display: grid; grid-template-rows: 1fr auto; place-items: center; padding: 20px; min-height: 0; background: var(--surface-2); }
-  .page { width: 100%; height: 100%; min-height: 0; }
-  .hint { margin-top: 8px; }
-  .panel { padding: 16px; border-left: 1px solid var(--line); background: var(--surface); overflow-y: auto; display: grid; gap: 14px; align-content: start; }
+  .thumb .n, .thumb .pc { position: absolute; bottom: 4px; padding: 0 6px; border-radius: 999px; background: rgb(0 0 0 / 0.6); color: #fff; font-size: 11px; font-weight: 700; }
+  .thumb .n { right: 4px; }
+  .thumb .pc { left: 4px; background: var(--accent); }
+  .stage { position: relative; min-height: 0; min-width: 0; display: grid; grid-template-rows: auto 1fr; background: var(--surface-2); }
+  .tools { display: flex; justify-content: center; padding: 12px 12px 0; }
+  .canvas { min-height: 0; position: relative; }
+  .job { position: absolute; top: 74px; left: 50%; transform: translateX(-50%); z-index: 2; display: flex; align-items: center; gap: 12px; padding: 10px 12px 10px 16px; width: min(420px, 90%); }
+  .grow { flex: 1; display: grid; gap: 6px; }
+  .bar-track { height: 6px; border-radius: 999px; background: var(--surface-2); overflow: hidden; }
+  .bar-fill { height: 100%; background: var(--accent); transition: width var(--t); }
+  .spinner { width: 20px; height: 20px; border-radius: 50%; border: 3px solid var(--line); border-top-color: var(--accent); animation: spin 0.9s linear infinite; flex: none; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .toast { position: absolute; bottom: 56px; left: 50%; transform: translateX(-50%); z-index: 3; display: flex; align-items: center; gap: 14px; padding: 10px 12px 10px 18px; border-radius: 12px; background: var(--ink); color: var(--bg); font-size: 14px; box-shadow: var(--shadow-lg); white-space: nowrap; }
+  .toast button { border: 0; background: none; color: inherit; font: inherit; font-weight: 700; text-decoration: underline; cursor: pointer; padding: 4px 6px; }
+  .side { padding: 16px; border-left: 1px solid var(--line); background: var(--surface); overflow-y: auto; display: grid; gap: 18px; align-content: start; }
+  .ficha summary { cursor: pointer; font-weight: 700; }
+  .ficha dl { margin-top: 10px; }
   dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; font-size: 14px; }
   dt { color: var(--ink-2); font-weight: 600; }
   dd { margin: 0; }
-  .soon { padding: 14px; box-shadow: none; border-style: dashed; display: grid; gap: 4px; }
-  @media (max-width: 900px) { .editor { grid-template-columns: 96px 1fr; } .panel { display: none; } }
+  .modal-bg { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; background: rgb(0 0 0 / 0.35); }
+  .modal { width: min(560px, 92vw); max-height: 86vh; overflow: auto; padding: 20px 22px; display: grid; gap: 14px; }
+  .modal header { display: flex; justify-content: space-between; align-items: center; }
+  .keys { grid-template-columns: max-content 1fr; gap: 8px 16px; }
+  kbd { padding: 1px 7px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 6px; font: 600 12px var(--font); background: var(--surface-2); white-space: nowrap; }
+  @media (max-width: 900px) { .editor { grid-template-columns: 96px 1fr; } .side { display: none; } }
 </style>
