@@ -1,13 +1,17 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import { fade } from 'svelte/transition';
-  import type { InputFile, Manifest } from 'koma-js';
+  import { selectTranslation, type InputFile, type Manifest, type TranslationFile } from 'koma-js';
+  import { translationName } from '../../lib/labels.ts';
+  import TextPaint from '../ui/TextPaint.svelte';
   import { buildStops, camera, isStrip, sceneOf, type ReadMode } from '../../lib/reading.ts';
   import { imageUrl } from '../../lib/images.ts';
   import PageImage from '../ui/PageImage.svelte';
 
-  let { doc, fileOf, start, onclose, onedit }: {
+  let { doc, files = {}, fileOf, start, onclose, onedit }: {
     doc: Manifest;
+    /** Ficheros de traducción por id. */
+    files?: Record<string, TranslationFile>;
     fileOf: (page: number) => InputFile | undefined;
     start: { page: number; panel?: string };
     onclose: (page: number) => void;
@@ -23,6 +27,23 @@
   $effect(() => { keep('mode', mode); keep('wholePage', wholePage); keep('dim', dim); });
 
   const strip = $derived(isStrip(doc));
+
+  // Traducción que se lee: la que eligió el usuario (si sigue) o la que toca por sus idiomas (§6.3).
+  const refs = $derived(doc.translations ?? []);
+  let chosen = $state<string | null>(null);
+  $effect(() => {
+    void refs.length;
+    untrack(() => {
+      if (chosen && refs.some((r) => r.id === chosen)) return;
+      chosen = selectTranslation(refs, [...(navigator.languages ?? [navigator.language])], pref<string | undefined>('translation', undefined));
+    });
+  });
+  $effect(() => { if (chosen) keep('translation', chosen); });
+  /** Textos que se pintan: solo si la traducción elegida es de texto (la de la imagen ya está en la imagen). */
+  const painted = $derived.by(() => {
+    const r = refs.find((x) => x.id === chosen);
+    return r?.lettering === 'text' ? files[r.id] : undefined;
+  });
   const rtl = $derived(doc.metadata?.readingDirection === 'rtl');
   let vw = $state(0), vh = $state(0);
   const view = $derived({ w: vw || 1, h: vh || 1 });
@@ -156,6 +177,15 @@
         {#each visible as sl (sl.page)}
           <div class="slice" style:top="{sl.y}px" style:height="{sl.h}px"><PageImage file={fileOf(sl.page)} alt="Página {sl.page + 1}" /></div>
         {/each}
+        {#if painted}
+          {#each visible as sl (sl.page)}
+            {#each doc.pages[sl.page].texts ?? [] as t (t.id)}
+              {#if painted.texts[t.id]}
+                <TextPaint region={t} text={painted.texts[t.id]} lang={painted.lang} width={scene.width} height={sl.h} top={sl.y} writingMode={painted.writingMode} />
+              {/if}
+            {/each}
+          {/each}
+        {/if}
         {#if dim && stop.path}
           <svg class="dim" width={scene.width} height={scene.height} aria-hidden="true">
             <path d="M-99999 -99999H99999V99999H-99999Z{stop.path}" fill-rule="evenodd" />
@@ -174,6 +204,13 @@
       <button role="radio" aria-checked={mode === 'panels'} onclick={() => setMode('panels')} title="Viñeta a viñeta (V)">Viñetas</button>
       <button role="radio" aria-checked={mode === 'pages'} onclick={() => setMode('pages')} title="Página a página (V)">Páginas</button>
     </div>
+    {#if refs.length}
+      <select class="tr" aria-label="Traducción" value={chosen ?? ''} onchange={(e) => (chosen = e.currentTarget.value || null)} title="Qué texto leer">
+        {#each refs as r (r.id)}
+          <option value={r.id}>{r.lettering === 'image' ? `Original (${translationName(r)})` : translationName(r)}</option>
+        {/each}
+      </select>
+    {/if}
     <div class="grow"></div>
     {#if mode === 'panels' && !strip}
       <label class="check"><input type="checkbox" checked={wholePage} onchange={(e) => setWholePage(e.currentTarget.checked)} /> Página entera antes</label>
@@ -222,6 +259,7 @@
   .seg { display: flex; padding: 2px; border-radius: 999px; background: rgb(255 255 255 / 0.12); }
   .seg button { padding: 6px 14px; border: 0; border-radius: 999px; background: none; color: rgb(255 255 255 / 0.75); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
   .seg button[aria-checked="true"] { background: #fff; color: #111; }
+  .tr { min-height: 34px; max-width: 260px; padding: 0 10px; border: 1px solid rgb(255 255 255 / 0.22); border-radius: 999px; background: rgb(20 20 22 / 0.9); color: inherit; font: inherit; font-size: 14px; font-weight: 600; }
   .check { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; color: rgb(255 255 255 / 0.85); cursor: pointer; white-space: nowrap; }
   .check input { accent-color: var(--accent); width: 16px; height: 16px; }
   .where { font-weight: 700; font-size: 14px; white-space: nowrap; }

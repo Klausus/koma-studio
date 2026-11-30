@@ -3,7 +3,7 @@
 import type { Manifest } from 'koma-js';
 import type { Opened } from './open.ts';
 
-export interface Recovery { key: string; name: string; savedAt: number; manifest: Manifest }
+export interface Recovery { key: string; name: string; savedAt: number; manifest: Manifest; extra?: { name: string; data: unknown }[] }
 
 const DB = 'koma-studio', STORE = 'recovery';
 

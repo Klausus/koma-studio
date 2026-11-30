@@ -2,7 +2,7 @@
   import type { Manifest } from 'koma-js';
   import { locate, type Issue } from '../../lib/validate.ts';
 
-  let { issues, doc, ongo }: { issues: Issue[]; doc: Manifest; ongo: (page?: number, panel?: string) => void } = $props();
+  let { issues, doc, ongo }: { issues: Issue[]; doc: Manifest; ongo: (page?: number, panel?: string, text?: string) => void } = $props();
   const sorted = $derived([...issues].sort((a, b) => (a.level === b.level ? 0 : a.level === 'error' ? -1 : 1)));
   const SHOW = 200;
 </script>
@@ -19,7 +19,7 @@
       {#each sorted.slice(0, SHOW) as issue, i (i)}
         {@const at = locate(issue, doc)}
         <li>
-          <button class="item {issue.level}" onclick={() => ongo(at.page, at.panel)} disabled={at.page === undefined}>
+          <button class="item {issue.level}" onclick={() => ongo(at.page, at.panel, at.text)} disabled={at.page === undefined}>
             <span class="lvl" aria-label={issue.level === 'error' ? 'Error' : 'Aviso'}>{issue.level === 'error' ? '!' : 'i'}</span>
             <span class="body">
               <span class="where small">{at.label} <span class="rule">{issue.rule}</span></span>

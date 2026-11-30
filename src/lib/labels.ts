@@ -51,3 +51,16 @@ export const genreLabel = (id: string) => labelOf(GENRES, id, 'es');
 export const categoryLabel = (id: string) => labelOf(CATEGORIES, id, 'es');
 export const roleLabel = (id: string) => labelOf(ROLES, id, 'es');
 export { CATEGORIES, GENRES, ROLES };
+
+/** Tipos de región de texto (spec §4.7), en el orden en que más se usan. */
+export const TEXT_KINDS: { id: string; label: string }[] = [
+  { id: 'speech', label: 'Diálogo' }, { id: 'thought', label: 'Pensamiento' }, { id: 'shout', label: 'Grito' },
+  { id: 'whisper', label: 'Susurro' }, { id: 'caption', label: 'Cartela' }, { id: 'narration', label: 'Narrador' },
+  { id: 'sfx', label: 'Onomatopeya' }, { id: 'sign', label: 'Cartel o pantalla' }, { id: 'other', label: 'Otro' },
+];
+export const kindName = (id: string) => TEXT_KINDS.find((k) => k.id === id)?.label ?? (id.startsWith('x-') ? id.slice(2) : 'Otro');
+
+/** Nombre de una traducción para los selectores: idioma y, si lo hay, su nombre. */
+export function translationName(t: { lang: string; label?: string; lettering: string }): string {
+  return `${langName(t.lang)}${t.label ? ` · ${t.label}` : ''}`;
+}

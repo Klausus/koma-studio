@@ -20,9 +20,13 @@
     </button>
   {/each}
   <span class="sep" aria-hidden="true"></span>
-  <button class="btn small primary" disabled={busy} onclick={ondetect} title="Detectar viñetas automáticamente (D)">
-    ✨ {ed.doc.metadata?.layout === 'scrolled' ? 'Detectar en la tira' : 'Detectar viñetas'}
-  </button>
+  {#if ed.layer === 'panels'}
+    <button class="btn small primary" disabled={busy} onclick={ondetect} title="Detectar viñetas automáticamente (D)">
+      ✨ {ed.doc.metadata?.layout === 'scrolled' ? 'Detectar en la tira' : 'Detectar viñetas'}
+    </button>
+  {:else}
+    <span class="layer small">Textos</span>
+  {/if}
   <span class="sep" aria-hidden="true"></span>
   <button class="tool" disabled={!ed.canUndo} title="Deshacer (Ctrl+Z)" aria-label="Deshacer" onclick={() => ed.undo()}>
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7H4V2M4 7c3-3 7-4 11-2 4 2 6 7 4 11" class="line" /></svg>
@@ -47,5 +51,6 @@
   .tool svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
   .tool kbd { position: absolute; right: 2px; bottom: 1px; font: 600 9px var(--font); opacity: 0.55; }
   .btn { white-space: nowrap; }
+  .layer { padding: 0 10px; font-weight: 700; color: var(--info); }
   .sep { width: 1px; height: 24px; background: var(--line); margin: 0 4px; }
 </style>

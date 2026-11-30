@@ -7,6 +7,7 @@
   import { releaseImages } from './lib/images.ts';
   import { dropRecovery, loadRecovery, recoveryKey, type Recovery } from './lib/recovery.ts';
   import { Session } from './lib/session.svelte.ts';
+  import { extrasOf, fingerprint, loadDocument } from './lib/editor.svelte.ts';
   import type { Manifest } from 'koma-js';
 
   type Screen = 'home' | 'opening' | 'recover' | 'wizard' | 'editor';
@@ -16,6 +17,8 @@
   let draft = $state.raw<Draft>();
   // Lo que se edita (datos del asistente + viñetas del editor); se sustituye entero, nunca se muta.
   let manifest = $state.raw<Manifest>();
+  /** Ficheros de traducción que acompañan al manifiesto (nombre dentro del CBZ y contenido). */
+  let extra = $state.raw<{ name: string; data: unknown }[]>([]);
   let session = $state.raw<Session>();
   let recovery = $state.raw<Recovery>();
   let error = $state<string>();
@@ -31,12 +34,15 @@
       const o = await openAny(files, folders);
       opened = o;
       manifest = o.manifest;
+      extra = o.extra;
       draft = buildDraft(o);
       // Lo que ya hay en el disco: el koma.json del archivo, si era Koma.
       const key = recoveryKey(o);
-      session = new Session(key, o.isKoma ? JSON.stringify(o.manifest) : undefined);
+      const loaded = loadDocument(o.manifest, o.extra);
+      const base = fingerprint(loaded.doc, extrasOf(loaded.doc, loaded.files));
+      session = new Session(key, o.isKoma ? base : undefined);
       const rec = await loadRecovery(key);
-      if (rec && JSON.stringify(rec.manifest) !== JSON.stringify(o.manifest)) { recovery = rec; screen = 'recover'; }
+      if (rec && fingerprint(rec.manifest, rec.extra ?? o.extra) !== base) { recovery = rec; screen = 'recover'; }
       else screen = 'wizard';
     } catch (e) {
       error = e instanceof OpenError ? e.message : `No se ha podido abrir: ${(e as Error).message}`;
@@ -50,9 +56,22 @@
     screen = 'editor';
   }
 
+  /**
+   * Volver al asistente desde el editor: el idioma de las imágenes es el del documento actual (en el
+   * editor se puede haber añadido o cambiado la transcripción), no el que se detectó al abrir.
+   */
+  function backToWizard(doc: Manifest, ex: { name: string; data: unknown }[]) {
+    manifest = doc;
+    extra = ex;
+    const img = doc.translations?.find((t) => t.lettering === 'image');
+    if (draft && (img?.lang ?? '') !== draft.lang.value) draft = { ...draft, lang: { ...draft.lang, value: img?.lang ?? '', edited: true } };
+    screen = 'wizard';
+  }
+
   /** Seguir con lo que quedó en la copia local: directamente al editor, con sus datos en el asistente. */
   function recover() {
     manifest = recovery!.manifest;
+    extra = recovery!.extra ?? opened!.extra;
     draft = buildDraft({ ...opened!, manifest: recovery!.manifest, isKoma: true });
     recovery = undefined;
     screen = 'editor';
@@ -103,7 +122,7 @@
 {:else if screen === 'wizard' && opened && draft}
   <Wizard {opened} {draft} onfinish={finishWizard} oncancel={() => { screen = 'home'; }} />
 {:else if screen === 'editor' && opened && manifest && draft && session}
-  <Editor {opened} {manifest} {session} onwizard={(doc) => { manifest = doc; screen = 'wizard'; }} onclose={() => { screen = 'home'; }} />
+  <Editor {opened} {manifest} {session} {extra} onwizard={backToWizard} onclose={() => { screen = 'home'; }} />
 {/if}
 
 {#if dragging}

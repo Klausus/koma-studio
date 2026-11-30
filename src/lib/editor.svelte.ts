@@ -1,45 +1,111 @@
-// Estado del editor: el documento (manifiesto) que se edita, la página actual, la herramienta y la
-// selección, y el historial para deshacer y rehacer. Cada cambio guarda cómo estaban las viñetas de
-// la página antes, así deshacer es inmediato y vuelve a la página donde se hizo.
-import { convertShape, insertOnEdge, longestEdge, removeVertex, translate, type ShapeType } from './geometry.ts';
-import { orderPanels, type Manifest, type Page, type Panel, type Shape } from 'koma-js';
+// Estado del editor: el documento (manifiesto) que se edita con sus traducciones, la página actual,
+// la capa (viñetas o textos), la herramienta y la selección, y el historial para deshacer y rehacer.
+// Cada cambio guarda cómo estaba la página antes (viñetas, regiones de texto y lo que dicen en cada
+// traducción), así deshacer es inmediato y vuelve a la página donde se hizo.
+import { convertShape, insertOnEdge, longestEdge, removeVertex, translate, center, contains, area, type ShapeType } from './geometry.ts';
+import { canonicalLang, orderPanels, type Manifest, type Page, type Panel, type Shape, type TextRegion, type TranslationFile, type TranslationRef } from 'koma-js';
 
 export type Tool = 'select' | 'rect' | 'ellipse' | 'polygon';
+export type Layer = 'panels' | 'texts';
 
-/** Lo que el editor de viñetas puede cambiar de una página (los textos, por sus enlaces a viñetas). */
-type PageState = Pick<Page, 'panels' | 'texts'>;
-interface Step { changes: { page: number; before: PageState; after: PageState }[]; label: string }
+/** Lo que dicen las regiones de una página en cada traducción: id de traducción → id de región → texto. */
+type PageTexts = Record<string, Record<string, string>>;
+interface PageState { panels?: Panel[]; texts?: TextRegion[]; tr: PageTexts }
+/** Estado de todo el documento que no es de una página: la lista de traducciones y sus ficheros. */
+interface GlobalState { refs?: TranslationRef[]; files: Record<string, TranslationFile>; metadata?: Manifest['metadata']; contents?: Manifest['contents'] }
+interface Step {
+  changes: { page: number; before: PageState; after: PageState }[];
+  global?: { before: GlobalState; after: GlobalState };
+  label: string;
+  /** Pasos seguidos con la misma clave (escribir en un mismo texto) se juntan en uno. */
+  merge?: string;
+  at: number;
+}
 
 const clone = <T>(v: T): T => structuredClone($state.snapshot(v)) as T;
+const KIND_LABEL: Record<string, string> = { speech: 'bocadillo', thought: 'pensamiento', shout: 'grito', whisper: 'susurro', caption: 'cartela', narration: 'narración', sfx: 'onomatopeya', sign: 'cartel', other: 'texto' };
+
+/**
+ * El documento tal como lo edita el editor: el manifiesto y un fichero por traducción. Si el asistente
+ * cambió el idioma de una traducción, su fichero lo sigue (S9); la traducción de la imagen sin fichero
+ * no apunta a ninguno.
+ */
+export function loadDocument(manifest: Manifest, extra: { name: string; data: unknown }[]): { doc: Manifest; files: Record<string, TranslationFile> } {
+  const doc = structuredClone(manifest);
+  const byName = new Map(extra.map((e) => [e.name, e.data as TranslationFile]));
+  const files: Record<string, TranslationFile> = {};
+  for (const ref of doc.translations ?? []) {
+    const f = ref.href ? byName.get(ref.href) : undefined;
+    if (!f) { if (ref.href && ref.lettering === 'image') delete ref.href; continue; }
+    files[ref.id] = { ...structuredClone(f), id: ref.id, lang: ref.lang, texts: { ...(f.texts ?? {}) } };
+  }
+  return { doc, files };
+}
+
+/** Lo que se guardaría: manifiesto y ficheros de traducción, con sus nombres dentro del CBZ. */
+export function extrasOf(doc: Manifest, files: Record<string, TranslationFile>): { name: string; data: TranslationFile }[] {
+  return (doc.translations ?? []).filter((r) => r.href && files[r.id]).map((r) => ({ name: r.href!, data: files[r.id] }));
+}
+
+/** Huella estable (claves ordenadas) para saber si hay cambios sin guardar. */
+export function fingerprint(doc: Manifest, extras: { name: string; data: unknown }[]): string {
+  const sort = (v: unknown): unknown => Array.isArray(v) ? v.map(sort)
+    : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sort((v as Record<string, unknown>)[k])])) : v;
+  return JSON.stringify(sort({ doc, extras: [...extras].sort((a, b) => a.name.localeCompare(b.name)) }));
+}
 
 export class EditorState {
   doc = $state() as Manifest;
+  /** Ficheros de traducción por id de traducción. */
+  files = $state<Record<string, TranslationFile>>({});
   current = $state(0);
   tool = $state<Tool>('select');
+  #layer = $state<Layer>('panels');
+  get layer() { return this.#layer; }
+  set layer(l: Layer) { if (l !== this.#layer) { this.#layer = l; this.selected = undefined; } }
+  /** Traducción en la que se escribe. */
+  active = $state<string>();
+  /** Pintar en el lienzo la traducción activa (vista previa del rotulado). */
+  preview = $state(false);
   /** Sube con cada cambio confirmado (y al deshacer o rehacer): para validar y hacer la copia local. */
   version = $state(0);
   #selected = $state<string>();
-  /** Viñeta seleccionada; al cambiarla se olvida el vértice elegido. */
+  /** Elemento seleccionado de la capa actual; al cambiarlo se olvida el vértice elegido. */
   get selected() { return this.#selected; }
   set selected(id: string | undefined) { if (id !== this.#selected) { this.#selected = id; this.vertex = undefined; } }
   /** Vértice elegido del polígono seleccionado (para quitarlo con Supr o el botón). */
   vertex = $state<number>();
   /** Aviso breve con opción de deshacer. */
   toast = $state<{ text: string; undo?: boolean }>();
+  /** Región recién dibujada: la lista pone el cursor en su texto. */
+  focusText = $state<string>();
   private undoStack: Step[] = $state([]);
   private redoStack: Step[] = $state([]);
-  private pending?: { label: string; before: Map<number, PageState> };
+  private pending?: { label: string; before: Map<number, PageState>; global?: GlobalState; merge?: string };
 
-  constructor(manifest: Manifest) {
-    this.doc = structuredClone(manifest);
+  constructor(manifest: Manifest, extra: { name: string; data: unknown }[] = []) {
+    const { doc, files } = loadDocument(manifest, extra);
+    this.doc = doc;
+    this.files = files;
+    const refs = this.doc.translations ?? [];
+    this.active = (refs.find((t) => t.lettering === 'text') ?? refs[0])?.id;
   }
 
   get page() { return this.doc.pages[this.current]; }
   get panels(): Panel[] { return this.page?.panels ?? []; }
+  get texts(): TextRegion[] { return this.page?.texts ?? []; }
+  /** Elementos de la capa actual. */
+  get items(): (Panel | TextRegion)[] { return this.layer === 'panels' ? this.panels : this.texts; }
+  get selectedItem() { return this.items.find((p) => p.id === this.selected); }
   get rtl() { return this.doc.metadata?.readingDirection === 'rtl'; }
   get canUndo() { return this.undoStack.length > 0; }
   get canRedo() { return this.redoStack.length > 0; }
-  get selectedPanel() { return this.panels.find((p) => p.id === this.selected); }
+  get refs(): TranslationRef[] { return this.doc.translations ?? []; }
+  get activeRef() { return this.refs.find((t) => t.id === this.active); }
+  /** Lo que se guarda junto a koma.json: un fichero por traducción que lo tenga. */
+  extras(): { name: string; data: TranslationFile }[] {
+    return clone(extrasOf(this.doc, this.files));
+  }
 
   goTo(i: number) {
     const n = Math.max(0, Math.min(this.doc.pages.length - 1, i));
@@ -52,9 +118,14 @@ export class EditorState {
    * Empieza un cambio (p. ej. al pulsar para arrastrar) y anota cómo estaba la página. Varias
    * llamadas antes de commit() juntan varias páginas en un solo paso (detectar en todas).
    */
-  begin(label: string, page = this.current) {
-    this.pending ??= { label, before: new Map() };
+  begin(label: string, page = this.current, merge?: string) {
+    this.pending ??= { label, before: new Map(), merge };
     if (!this.pending.before.has(page)) this.pending.before.set(page, this.snap(page));
+  }
+  /** Igual, para cambios de la lista de traducciones. */
+  beginGlobal(label: string) {
+    this.pending ??= { label, before: new Map() };
+    this.pending.global ??= this.snapGlobal();
   }
   commit() {
     const p = this.pending;
@@ -62,28 +133,63 @@ export class EditorState {
     if (!p) return;
     const changes = [...p.before].map(([page, before]) => ({ page, before, after: this.snap(page) }))
       .filter((c) => JSON.stringify(c.before) !== JSON.stringify(c.after));
-    if (!changes.length) return;
-    this.undoStack.push({ changes, label: p.label });
+    const after = p.global ? this.snapGlobal() : undefined;
+    const global = p.global && JSON.stringify(p.global) !== JSON.stringify(after) ? { before: p.global, after: after! } : undefined;
+    if (!changes.length && !global) return;
+    const top = this.undoStack.at(-1);
+    const now = Date.now();
+    if (p.merge && top?.merge === p.merge && !global && !top.global && now - top.at < 4000 && !this.redoStack.length
+      && top.changes.length === 1 && changes.length === 1 && top.changes[0].page === changes[0].page) {
+      top.changes[0].after = changes[0].after;
+      top.at = now;
+    } else {
+      this.undoStack.push({ changes, global, label: p.label, merge: p.merge, at: now });
+      if (this.undoStack.length > 300) this.undoStack.shift();
+    }
     this.version++;
-    if (this.undoStack.length > 200) this.undoStack.shift();
     this.redoStack = [];
   }
   /** Cambio de una sola vez. */
-  change(label: string, fn: () => void, page = this.current) {
-    this.begin(label, page);
+  change(label: string, fn: () => void, page = this.current, merge?: string) {
+    this.begin(label, page, merge);
+    fn();
+    this.commit();
+  }
+  changeGlobal(label: string, fn: () => void) {
+    this.beginGlobal(label);
     fn();
     this.commit();
   }
   private snap(page: number): PageState {
     const pg = this.doc.pages[page];
-    return clone({ panels: pg.panels, texts: pg.texts });
+    const ids = (pg.texts ?? []).map((t) => t.id);
+    const tr: PageTexts = {};
+    for (const [tid, f] of Object.entries(this.files)) {
+      const sub: Record<string, string> = {};
+      for (const id of ids) if (f.texts[id] !== undefined) sub[id] = f.texts[id];
+      if (Object.keys(sub).length) tr[tid] = sub;
+    }
+    return clone({ panels: pg.panels, texts: pg.texts, tr });
   }
   private restore(page: number, st: PageState) {
     const pg = this.doc.pages[page];
+    const ids = new Set([...(pg.texts ?? []).map((t) => t.id), ...Object.values(st.tr).flatMap((m) => Object.keys(m)), ...(st.texts ?? []).map((t) => t.id)]);
     for (const k of ['panels', 'texts'] as const) {
       const v = st[k];
-      if (v?.length) (pg as PageState)[k] = clone(v) as never; else delete pg[k];
+      if (v?.length) (pg as Pick<Page, "panels" | "texts">)[k] = clone(v) as never; else delete pg[k];
     }
+    for (const [tid, f] of Object.entries(this.files)) {
+      for (const id of ids) delete f.texts[id];
+      Object.assign(f.texts, st.tr[tid] ?? {});
+    }
+  }
+  private snapGlobal(): GlobalState { return clone({ refs: this.doc.translations, files: this.files, metadata: this.doc.metadata, contents: this.doc.contents }); }
+  private restoreGlobal(g: GlobalState) {
+    if (g.refs?.length) this.doc.translations = clone(g.refs); else delete this.doc.translations;
+    this.files = clone(g.files);
+    if (g.metadata) this.doc.metadata = clone(g.metadata); else delete this.doc.metadata;
+    if (g.contents) this.doc.contents = clone(g.contents); else delete this.doc.contents;
+    if (!this.refs.some((r) => r.id === this.active)) this.active = this.refs[0]?.id;
   }
   private setPanels(page: number, panels: Panel[]) {
     const pg = this.doc.pages[page];
@@ -95,6 +201,7 @@ export class EditorState {
   undo() {
     const s = this.undoStack.pop();
     if (!s) return;
+    if (s.global) this.restoreGlobal(s.global.before);
     for (const c of s.changes) this.restore(c.page, c.before);
     this.version++;
     this.redoStack.push(s);
@@ -105,6 +212,7 @@ export class EditorState {
   redo() {
     const s = this.redoStack.pop();
     if (!s) return;
+    if (s.global) this.restoreGlobal(s.global.after);
     for (const c of s.changes) this.restore(c.page, c.after);
     this.version++;
     this.undoStack.push(s);
@@ -113,84 +221,145 @@ export class EditorState {
     this.toast = { text: `Rehecho: ${s.label}` };
   }
 
-  /** Tras deshacer o rehacer, la selección sigue si la viñeta sigue en la página. */
+  /** Tras deshacer o rehacer, la selección sigue si el elemento sigue en la página. */
   private keepSelection() {
-    if (!this.panels.some((v) => v.id === this.selected)) this.selected = undefined;
+    if (!this.items.some((v) => v.id === this.selected)) this.selected = undefined;
     this.vertex = undefined;
   }
 
-  // --- Viñetas -----------------------------------------------------------------------------
+  // --- Elementos de la capa actual (viñetas o regiones de texto) ------------------------------
 
-  /** Id libre para una viñeta nueva de la página. */
-  newId(page = this.page) {
+  /** Id libre para un elemento nuevo de la página: `<página>-v<n>` o `<página>-t<n>`. */
+  newId(layer = this.layer, page = this.page) {
     const used = new Set([...this.doc.pages.flatMap((p) => [p.id, ...(p.panels ?? []).map((v) => v.id), ...(p.texts ?? []).map((t) => t.id)]), ...(this.doc.contents ?? []).map((c) => c.id)]);
-    let n = (page.panels?.length ?? 0) + 1;
-    while (used.has(`${page.id}-v${n}`)) n++;
-    return `${page.id}-v${n}`;
+    const [list, tag] = layer === 'panels' ? [page.panels, 'v'] : [page.texts, 't'];
+    let n = (list?.length ?? 0) + 1;
+    while (used.has(`${page.id}-${tag}${n}`)) n++;
+    return `${page.id}-${tag}${n}`;
   }
 
-  addPanel(shape: Shape) {
+  /** Viñeta de la página que contiene un punto (la más pequeña, si hay varias). */
+  panelAt(p: [number, number]) {
+    return [...this.panels].filter((v) => contains(v.shape, p)).sort((a, b) => area(a.shape) - area(b.shape))[0];
+  }
+
+  /** Dibuja un elemento nuevo en la capa actual. */
+  addItem(shape: Shape) {
     const id = this.newId();
-    this.change('dibujar viñeta', () => {
-      const pg = this.page;
-      // Sin `??=`: devolvería el array sin envolver y el push no se vería.
-      if (!pg.panels) pg.panels = [];
-      pg.panels.push({ id, shape });
-    });
+    if (this.layer === 'panels') {
+      this.change('dibujar viñeta', () => {
+        const pg = this.page;
+        // Sin `??=`: devolvería el array sin envolver y el push no se vería.
+        if (!pg.panels) pg.panels = [];
+        pg.panels.push({ id, shape });
+      });
+    } else {
+      const panel = this.panelAt(center(shape))?.id;
+      this.change('dibujar texto', () => {
+        const pg = this.page;
+        if (!pg.texts) pg.texts = [];
+        const region: TextRegion = { id, kind: 'speech', shape, ...(panel ? { panel } : {}) };
+        pg.texts.splice(this.readingSlot(region), 0, region);
+      });
+      this.focusText = id;
+    }
     this.selected = id;
   }
 
-  /** Cambia la forma de una viñeta en vivo (dentro de un begin/commit). */
+  /** Dónde va una región nueva en el orden de lectura: tras los textos de su viñeta y de las anteriores. */
+  private readingSlot(region: TextRegion): number {
+    const texts = this.texts;
+    const order = new Map(this.panels.map((v, i) => [v.id, i]));
+    const rank = (t: TextRegion) => (t.panel !== undefined && order.has(t.panel) ? order.get(t.panel)! : Infinity);
+    const mine = rank(region);
+    let slot = texts.length;
+    for (let i = texts.length - 1; i >= 0; i--) { if (rank(texts[i]) <= mine) { slot = i + 1; break; } slot = i; }
+    return Number.isFinite(mine) ? slot : texts.length;
+  }
+
+  /** Cambia la forma de un elemento en vivo (dentro de un begin/commit). */
   setShape(id: string, shape: Shape) {
-    const p = this.panels.find((v) => v.id === id);
+    const p = this.items.find((v) => v.id === id);
     if (p) p.shape = shape;
   }
 
   remove(id = this.selected) {
     if (!id) return;
-    this.change('borrar viñeta', () => {
-      const pg = this.page;
-      pg.panels = (pg.panels ?? []).filter((v) => v.id !== id);
-      if (!pg.panels.length) delete pg.panels;
-      // Los textos que apuntaban a esa viñeta dejan de hacerlo.
-      for (const t of pg.texts ?? []) if (t.panel === id) delete t.panel;
-    });
+    if (this.layer === 'panels') {
+      this.change('borrar viñeta', () => {
+        const pg = this.page;
+        pg.panels = (pg.panels ?? []).filter((v) => v.id !== id);
+        if (!pg.panels.length) delete pg.panels;
+        // Los textos que apuntaban a esa viñeta dejan de hacerlo.
+        for (const t of pg.texts ?? []) if (t.panel === id) delete t.panel;
+      });
+    } else {
+      this.change('borrar texto', () => {
+        const pg = this.page;
+        pg.texts = (pg.texts ?? []).filter((t) => t.id !== id);
+        if (!pg.texts.length) delete pg.texts;
+        // Y lo que decía en cada traducción (si no, serían claves sin región: S3).
+        for (const f of Object.values(this.files)) delete f.texts[id];
+      });
+    }
     this.selected = undefined;
   }
 
-  /** Mueve una viñeta a otra posición del orden de lectura. */
+  /** Mueve un elemento a otra posición del orden de lectura. */
   move(id: string, to: number) {
-    const list = this.panels;
+    const list = this.items;
     const from = list.findIndex((v) => v.id === id);
     if (from < 0 || to < 0 || to >= list.length || to === from) return;
     this.change('cambiar el orden', () => {
-      const arr = this.page.panels!;
+      const arr = this.layer === 'panels' ? this.page.panels! : this.page.texts!;
       const [p] = arr.splice(from, 1);
-      arr.splice(to, 0, p);
+      arr.splice(to, 0, p as never);
     });
   }
 
-  /** Ordena las viñetas de la página según el sentido de lectura. */
+  /**
+   * Ordena según el sentido de lectura. Las viñetas, por cortes X-Y. Los textos, por la viñeta a la
+   * que pertenecen y, dentro de cada una, igual que las viñetas.
+   */
   autoOrder() {
-    if (this.panels.length < 2) return;
-    this.change('ordenar automáticamente', () => {
-      const panels = clone(this.page.panels!);
-      const shapes = panels.map((p) => p.shape);
-      this.page.panels = orderPanels(shapes, this.rtl ? 'rtl' : 'ltr').map((sh) => panels[shapes.indexOf(sh)]);
+    const dir = this.rtl ? 'rtl' : 'ltr';
+    if (this.items.length < 2) return;
+    if (this.layer === 'panels') {
+      this.change('ordenar automáticamente', () => {
+        const panels = clone(this.page.panels!);
+        const shapes = panels.map((p) => p.shape);
+        this.page.panels = orderPanels(shapes, dir).map((sh) => panels[shapes.indexOf(sh)]);
+      });
+      this.toast = { text: `Viñetas ordenadas ${this.rtl ? 'de derecha a izquierda' : 'de izquierda a derecha'}`, undo: true };
+      return;
+    }
+    this.change('ordenar textos', () => {
+      const texts = clone(this.page.texts!);
+      const groups = new Map<string, TextRegion[]>();
+      for (const t of texts) {
+        const key = t.panel && this.panels.some((v) => v.id === t.panel) ? t.panel : '';
+        groups.set(key, [...(groups.get(key) ?? []), t]);
+      }
+      const keys = [...this.panels.map((v) => v.id), ''];
+      this.page.texts = keys.flatMap((k) => {
+        const g = groups.get(k) ?? [];
+        const shapes = g.map((t) => t.shape);
+        return orderPanels(shapes, dir, 0.01).map((sh) => g[shapes.indexOf(sh)]);
+      });
     });
-    this.toast = { text: `Viñetas ordenadas ${this.rtl ? 'de derecha a izquierda' : 'de izquierda a derecha'}`, undo: true };
+    this.toast = { text: 'Textos ordenados por viñeta y sentido de lectura', undo: true };
   }
 
-  /** Desplaza la viñeta seleccionada (flechas del teclado), en píxeles de la imagen. */
+  /** Desplaza el elemento seleccionado (flechas del teclado), en píxeles de la imagen. */
   nudge(dx: number, dy: number) {
-    const v = this.selectedPanel, pg = this.page;
+    const v = this.selectedItem, pg = this.page;
     if (!v || !pg) return;
-    this.change('mover viñeta', () => this.setShape(v.id, translate(v.shape, dx / pg.width, dy / pg.height)));
+    this.change('mover', () => this.setShape(v.id, translate(v.shape, dx / pg.width, dy / pg.height)), this.current, `nudge:${v.id}`);
   }
 
-  /** Cambia el tipo de forma de la viñeta seleccionada conservando lo que ocupa. */
+  /** Cambia el tipo de forma del elemento seleccionado conservando lo que ocupa. */
   setType(type: ShapeType) {
-    const v = this.selectedPanel;
+    const v = this.selectedItem;
     if (!v || v.shape.type === type) return;
     const names = { rect: 'rectángulo', ellipse: 'elipse', polygon: 'polígono' };
     this.change(`convertir en ${names[type]}`, () => this.setShape(v.id, convertShape($state.snapshot(v.shape) as Shape, type)));
@@ -199,7 +368,7 @@ export class EditorState {
 
   /** Añade un vértice al polígono seleccionado: en el lado `edge` o, si no se dice, en el más largo. */
   addVertex(edge?: number, at?: [number, number]) {
-    const v = this.selectedPanel, pg = this.page;
+    const v = this.selectedItem, pg = this.page;
     if (!v || v.shape.type !== 'polygon' || !pg) return;
     const s = $state.snapshot(v.shape) as Extract<Shape, { type: 'polygon' }>;
     const e = edge ?? longestEdge(s, pg.width / pg.height);
@@ -209,7 +378,7 @@ export class EditorState {
 
   /** Quita un vértice del polígono seleccionado (el elegido, si no se dice cuál). */
   removeVertex(i = this.vertex) {
-    const v = this.selectedPanel;
+    const v = this.selectedItem;
     if (!v || v.shape.type !== 'polygon' || i === undefined || v.shape.points.length <= 3) return false;
     const s = $state.snapshot(v.shape) as Extract<Shape, { type: 'polygon' }>;
     this.change('quitar vértice', () => this.setShape(v.id, removeVertex(s, i)));
@@ -217,9 +386,9 @@ export class EditorState {
     return true;
   }
 
-  /** Selecciona la viñeta siguiente o anterior en el orden de lectura (Tab). */
+  /** Selecciona el elemento siguiente o anterior en el orden de lectura (Tab). */
   cycle(step: 1 | -1) {
-    const list = this.panels;
+    const list = this.items;
     if (!list.length) return;
     const i = list.findIndex((v) => v.id === this.selected);
     this.selected = list[i < 0 ? (step > 0 ? 0 : list.length - 1) : (i + step + list.length) % list.length].id;
@@ -231,6 +400,127 @@ export class EditorState {
     for (const page of results.keys()) this.begin(label, page);
     for (const [page, panels] of results) this.setPanels(page, panels);
     this.commit();
-    if (results.has(this.current)) this.selected = undefined;
+    if (results.has(this.current) && this.layer === 'panels') this.selected = undefined;
+  }
+
+  // --- Regiones de texto ----------------------------------------------------------------------
+
+  private region(id: string) { return this.texts.find((t) => t.id === id); }
+
+  /** Cambia algo de una región (tipo, viñeta, estilo, giro). */
+  editRegion(id: string, label: string, fn: (t: TextRegion) => void) {
+    const t = this.region(id);
+    if (t) this.change(label, () => fn(this.region(id)!));
+  }
+  kindLabel = (kind: string) => KIND_LABEL[kind] ?? 'texto';
+
+  /** Lo que dice una región en una traducción. */
+  textOf(id: string, tr = this.active) { return tr ? this.files[tr]?.texts[id] ?? '' : ''; }
+
+  /** Escribe el texto de una región en la traducción activa (se junta en un paso mientras se escribe). */
+  setText(id: string, value: string, tr = this.active) {
+    if (!tr) return;
+    const f = this.ensureFile(tr);
+    if (!f) return;
+    this.change('escribir texto', () => {
+      const file = this.files[tr];
+      if (value) file.texts[id] = value; else delete file.texts[id];
+    }, this.current, `text:${tr}:${id}`);
+  }
+
+  // --- Traducciones ---------------------------------------------------------------------------
+
+  /** Id libre para una traducción: el idioma, y si ya existe, con un número. */
+  private trId(lang: string) {
+    const used = new Set(this.refs.map((r) => r.id));
+    let id = lang, n = 2;
+    while (used.has(id)) id = `${lang}-${n++}`;
+    return id;
+  }
+  private hrefFor(id: string) {
+    const used = new Set(this.refs.map((r) => r.href).filter(Boolean));
+    let href = `koma/${id}.json`, n = 2;
+    while (used.has(href)) href = `koma/${id}-${n++}.json`;
+    return href;
+  }
+
+  /** La traducción tiene fichero (la de la imagen puede no tenerlo hasta que se transcribe algo). */
+  ensureFile(id: string): TranslationFile | undefined {
+    if (this.files[id]) return this.files[id];
+    const ref = this.refs.find((r) => r.id === id);
+    if (!ref) return undefined;
+    this.changeGlobal('crear la transcripción', () => {
+      const r = this.doc.translations!.find((x) => x.id === id)!;
+      r.href ??= this.hrefFor(id);
+      this.files[id] = {
+        koma: this.doc.koma ?? '0.1', id, lang: r.lang, ...(r.label ? { label: r.label } : {}),
+        source: { type: r.lettering === 'image' ? 'original' : 'human' }, texts: {},
+      };
+    });
+    return this.files[id];
+  }
+
+  /** Añade una traducción con fichero propio. */
+  addTranslation(o: { lang: string; label?: string; lettering?: 'text' | 'image'; source?: TranslationFile['source']; writingMode?: TranslationFile['writingMode'] }) {
+    const lang = canonicalLang(o.lang);
+    const id = this.trId(lang);
+    const lettering = o.lettering ?? 'text';
+    this.changeGlobal('añadir idioma', () => {
+      const href = this.hrefFor(id);
+      if (!this.doc.translations) this.doc.translations = [];
+      this.doc.translations.push({ id, lang, lettering, ...(o.label ? { label: o.label } : {}), href });
+      this.files[id] = {
+        koma: this.doc.koma ?? '0.1', id, lang, ...(o.label ? { label: o.label } : {}),
+        ...(o.writingMode && o.writingMode !== 'horizontal-tb' ? { writingMode: o.writingMode } : {}),
+        source: o.source ?? { type: lettering === 'image' ? 'original' : 'human' }, texts: {},
+      };
+      // Como en el asistente: los títulos y sinopsis sin idioma ("und") pasan a ser del de las imágenes.
+      if (lettering === 'image') this.retagUnd(lang);
+    });
+    this.active = id;
+    return id;
+  }
+
+  private retagUnd(lang: string) {
+    const fix = (t?: Record<string, string>) => { if (t && 'und' in t && !(lang in t)) { t[lang] = t.und; delete t.und; } };
+    const md = this.doc.metadata;
+    if (md) { fix(md.title); fix(md.synopsis); fix(md.series?.title); fix(md.series?.synopsis); }
+    for (const c of this.doc.contents ?? []) { fix(c.title); fix(c.synopsis); }
+  }
+
+  /** Cambia los datos de una traducción (nombre, idioma, procedencia, escritura). */
+  updateTranslation(id: string, patch: { lang?: string; label?: string; source?: TranslationFile['source']; writingMode?: TranslationFile['writingMode'] }) {
+    this.changeGlobal('cambiar el idioma', () => {
+      const ref = this.doc.translations?.find((r) => r.id === id);
+      if (!ref) return;
+      const f = this.files[id];
+      if (patch.lang !== undefined) { ref.lang = canonicalLang(patch.lang); if (f) f.lang = ref.lang; }
+      if (patch.label !== undefined) {
+        if (patch.label.trim()) { ref.label = patch.label.trim(); if (f) f.label = ref.label; }
+        else { delete ref.label; if (f) delete f.label; }
+      }
+      if (f && patch.source !== undefined) {
+        const s = Object.fromEntries(Object.entries(patch.source).filter(([, v]) => typeof v === 'string' && v.trim() !== '')) as TranslationFile['source'];
+        f.source = s;
+      }
+      if (f && patch.writingMode !== undefined) { if (patch.writingMode === 'vertical-rl') f.writingMode = 'vertical-rl'; else delete f.writingMode; }
+    });
+  }
+
+  removeTranslation(id: string) {
+    this.changeGlobal('quitar idioma', () => {
+      this.doc.translations = (this.doc.translations ?? []).filter((r) => r.id !== id);
+      if (!this.doc.translations.length) delete this.doc.translations;
+      delete this.files[id];
+    });
+    if (this.active === id) this.active = this.refs.find((t) => t.lettering === 'text')?.id ?? this.refs[0]?.id;
+  }
+
+  /** Cuántas regiones tienen texto en una traducción (para el progreso). */
+  coverage(id: string) {
+    const total = this.doc.pages.reduce((n, p) => n + (p.texts?.length ?? 0), 0);
+    const f = this.files[id];
+    const done = f ? Object.keys(f.texts).length : 0;
+    return { done, total };
   }
 }

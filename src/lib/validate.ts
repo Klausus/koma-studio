@@ -16,7 +16,7 @@ export class ValidationContext {
   private files: Set<string>;
 
   constructor(private opened: Opened) {
-    this.files = new Set(['koma.json', ...opened.files.map((f) => f.name), ...opened.extra.map((e) => e.name)]);
+    this.files = new Set(['koma.json', ...opened.files.map((f) => f.name)]);
   }
 
   /** Lee el principio de cada imagen de página (para comprobar sus medidas). */
@@ -36,9 +36,9 @@ export class ValidationContext {
     onProgress?.();
   }
 
-  check(doc: Manifest): Issue[] {
-    const extra = new Map(this.opened.extra.map((e) => [e.name, e.data]));
-    const translations = this.opened.extra.map((e) => e.data as TranslationFile).filter((d) => d && typeof d === 'object' && 'texts' in d);
+  check(doc: Manifest, extras: { name: string; data: unknown }[]): Issue[] {
+    const extra = new Map(extras.map((e) => [e.name, e.data]));
+    const translations = extras.map((e) => e.data as TranslationFile).filter((d) => d && typeof d === 'object' && 'texts' in d);
     const { issues } = validatePackage({
       label: this.opened.name,
       manifestFile: 'koma.json',
@@ -46,7 +46,7 @@ export class ValidationContext {
       read: (path) => (extra.has(path) ? enc.encode(JSON.stringify(extra.get(path))) : undefined),
       // Solo se tiene el principio de la imagen: si no basta para saber sus medidas, no se comprueban.
       readHead: (path) => this.heads.get(path),
-      files: this.files,
+      files: new Set([...this.files, ...extras.map((e) => e.name)]),
       manifestOnly: false,
       externalTranslations: [],
       // El ComicInfo.xml que se escribiría al guardar.
@@ -57,14 +57,22 @@ export class ValidationContext {
 }
 
 /** A qué parte del cómic se refiere un problema (para llevar allí al pulsarlo). */
-export function locate(issue: Issue, doc: Manifest): { page?: number; panel?: string; label: string } {
+export function locate(issue: Issue, doc: Manifest): { page?: number; panel?: string; text?: string; label: string } {
   const m = /^\/pages\/(\d+)(?:\/panels\/(\d+))?(?:\/texts\/(\d+))?/.exec(issue.path);
   if (m) {
     const page = Number(m[1]);
     const pg = doc.pages[page];
     const panelIndex = m[2] !== undefined ? Number(m[2]) : undefined;
     const panel = panelIndex !== undefined ? pg?.panels?.[panelIndex]?.id : undefined;
-    return { page, panel, label: `Página ${page + 1}${panelIndex !== undefined ? ` · viñeta ${panelIndex + 1}` : m[3] !== undefined ? ` · texto ${Number(m[3]) + 1}` : ''}` };
+    const text = m[3] !== undefined ? pg?.texts?.[Number(m[3])]?.id : undefined;
+    return { page, panel, text, label: `Página ${page + 1}${panelIndex !== undefined ? ` · viñeta ${panelIndex + 1}` : m[3] !== undefined ? ` · texto ${Number(m[3]) + 1}` : ''}` };
+  }
+  const t = /^\/texts\/([^/]+)/.exec(issue.path);
+  if (t && issue.file !== 'koma.json') {
+    const id = t[1].replace(/~1/g, '/').replace(/~0/g, '~');
+    const page = doc.pages.findIndex((p) => p.texts?.some((x) => x.id === id));
+    if (page >= 0) return { page, text: id, label: `Página ${page + 1} · ${issue.file}` };
+    return { label: issue.file };
   }
   if (issue.path.startsWith('/metadata')) return { label: 'Ficha' };
   if (issue.path.startsWith('/contents')) return { label: 'Capítulos' };

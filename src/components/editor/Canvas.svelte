@@ -4,6 +4,7 @@
   import type { EditorState } from '../../lib/editor.svelte.ts';
   import { area, bbox, contains, dragHandle, ellipseFrom, handles, insertOnEdge, insertVertex, isTiny, midpoints, r4, rectFrom, translate, type Pt } from '../../lib/geometry.ts';
   import PageImage from '../ui/PageImage.svelte';
+  import TextPaint from '../ui/TextPaint.svelte';
 
   let { ed, file }: { ed: EditorState; file?: InputFile } = $props();
 
@@ -69,7 +70,7 @@
   }
   /** Viñeta bajo el puntero (la más pequeña si hay varias). */
   function panelAt(p: Pt) {
-    return [...ed.panels].filter((v) => contains(v.shape, p)).sort((a, b) => area(a.shape) - area(b.shape))[0];
+    return [...ed.items].filter((v) => contains(v.shape, p)).sort((a, b) => area(a.shape) - area(b.shape))[0];
   }
 
   function down(e: PointerEvent) {
@@ -88,7 +89,7 @@
     const target = e.target as Element;
     const h = target.closest('[data-handle]')?.getAttribute('data-handle');
     const mid = target.closest('[data-mid]')?.getAttribute('data-mid');
-    const sel = ed.selectedPanel;
+    const sel = ed.selectedItem;
     if (mid != null && sel?.shape.type === 'polygon') {
       // Tirar del punto medio de un lado crea ahí un vértice nuevo y lo arrastra.
       const edge = Number(mid);
@@ -136,18 +137,18 @@
     if (!d) return;
     if (d.kind === 'create') {
       const shape = ed.tool === 'ellipse' ? ellipseFrom(d.a, d.b) : rectFrom(d.a, d.b);
-      if (!isTiny(shape)) ed.addPanel(shape);
+      if (!isTiny(shape, ed.layer === 'texts' ? 0.006 : 0.01)) ed.addItem(shape);
     } else if (d.kind === 'move' || d.kind === 'handle') ed.commit();
   }
 
   function finishPolygon() {
-    if (poly.length >= 3) ed.addPanel({ type: 'polygon', points: poly });
+    if (poly.length >= 3) ed.addItem({ type: 'polygon', points: poly });
     poly = [];
   }
 
   function dbl(e: MouseEvent) {
     if (ed.tool === 'polygon') { finishPolygon(); return; }
-    const sel = ed.selectedPanel;
+    const sel = ed.selectedItem;
     if (ed.tool === 'select' && sel?.shape.type === 'polygon') {
       const s = $state.snapshot(sel.shape) as Extract<Shape, { type: 'polygon' }>;
       const next = insertVertex(s, norm(e)) as Extract<Shape, { type: 'polygon' }>;
@@ -185,6 +186,10 @@
     return [ax + ((cx - ax) / d) * k, ay + ((cy - ay) / d) * k];
   }
   const points = (pts: Pt[]) => pts.map((p) => toPx(p).join(',')).join(' ');
+  /** Número de las regiones de texto: arriba, centrado (no tapa el texto de los lados). */
+  function textBadgeAt(s: Shape): Pt { const b = bbox(s); return [((b.x0 + b.x1) / 2) * sw, b.y0 * sh]; }
+  /** Vista previa del rotulado: la traducción activa pintada encima (solo si es de texto). */
+  const paint = $derived(ed.preview && ed.layer === 'texts' && ed.activeRef?.lettering === 'text');
 </script>
 
 <svelte:window {onkeydown} onkeyup={(e) => { if (e.code === 'Space') space = false; }} />
@@ -205,11 +210,29 @@
 >
   <div class="sheet" style:left="{left}px" style:top="{top}px" style:width="{sw}px" style:height="{sh}px">
     <PageImage {file} alt="Página {ed.current + 1}" />
+    {#if paint}
+      <div class="paint" aria-hidden="true">
+        {#each ed.texts as t (t.id)}
+          {@const txt = ed.textOf(t.id)}
+          {#if txt}<TextPaint region={t} text={txt} lang={ed.activeRef?.lang} width={sw} height={sh} writingMode={ed.files[ed.active ?? '']?.writingMode} />{/if}
+        {/each}
+      </div>
+    {/if}
     <svg width={sw} height={sh} viewBox="0 0 {sw} {sh}" aria-label="Viñetas de la página">
-      {#each ed.panels as v, i (v.id)}
+      <!-- La otra capa, atenuada y sin interacción: sirve de referencia. -->
+      {#each ed.layer === 'texts' ? ed.panels : ed.texts as v (v.id)}
         {@const s = v.shape}
-        {@const [bx, by] = badgeAt(s)}
-        <g class="panel" class:selected={v.id === ed.selected} class:hover={v.id === hover} data-panel={v.id}>
+        <g class="ghost" class:text-ghost={ed.layer === 'panels'}>
+          {#if s.type === 'rect'}<rect x={s.x * sw} y={s.y * sh} width={s.w * sw} height={s.h * sh} />
+          {:else if s.type === 'ellipse'}<ellipse cx={s.cx * sw} cy={s.cy * sh} rx={s.rx * sw} ry={s.ry * sh} />
+          {:else}<polygon points={points(s.points)} />{/if}
+        </g>
+      {/each}
+
+      {#each ed.items as v, i (v.id)}
+        {@const s = v.shape}
+        {@const [bx, by] = ed.layer === 'texts' ? textBadgeAt(s) : badgeAt(s)}
+        <g class="panel" class:text={ed.layer === 'texts'} class:painted={paint} class:selected={v.id === ed.selected} class:hover={v.id === hover} data-panel={v.id}>
           {#if s.type === 'rect'}
             <rect x={s.x * sw} y={s.y * sh} width={s.w * sw} height={s.h * sh} />
           {:else if s.type === 'ellipse'}
@@ -217,13 +240,17 @@
           {:else}
             <polygon points={points(s.points)} />
           {/if}
-          <circle class="badge" cx={bx} cy={by} r="13" />
+          {#if ed.layer === 'texts'}
+            <rect class="badge" x={bx - 11} y={by - 9} width="22" height="18" rx="5" />
+          {:else}
+            <circle class="badge" cx={bx} cy={by} r="13" />
+          {/if}
           <text class="badge-n" x={bx} y={by}>{i + 1}</text>
         </g>
       {/each}
 
-      {#if ed.selectedPanel}
-        {@const sel = ed.selectedPanel.shape}
+      {#if ed.selectedItem}
+        {@const sel = ed.selectedItem.shape}
         {#if sel.type === 'polygon' && !drag}
           <!-- Puntos medios: tirar de uno añade un vértice. Solo en lados con sitio para ellos. -->
           {#each midpoints(sel) as m, i}
@@ -265,9 +292,9 @@
   </div>
 
   {#if ed.tool === 'polygon'}
-    <div class="tip">{poly.length < 3 ? 'Pulsa en cada esquina de la viñeta' : 'Pulsa en el primer punto (o Intro) para cerrarla'} · Retroceso quita el último · Esc cancela</div>
+    <div class="tip">{poly.length < 3 ? `Pulsa en cada esquina ${ed.layer === 'texts' ? 'del bocadillo' : 'de la viñeta'}` : 'Pulsa en el primer punto (o Intro) para cerrarla'} · Retroceso quita el último · Esc cancela</div>
   {:else if ed.tool !== 'select'}
-    <div class="tip">Arrastra para dibujar {ed.tool === 'rect' ? 'un rectángulo' : 'una elipse'}</div>
+    <div class="tip">Arrastra para dibujar {ed.layer === 'texts' ? 'el bocadillo o el texto' : ed.tool === 'rect' ? 'un rectángulo' : 'una elipse'}</div>
   {/if}
 </div>
 
@@ -282,6 +309,15 @@
   .badge { fill: var(--accent); stroke: #fff; stroke-width: 2; }
   .badge-n { fill: #fff; font: 700 13px var(--font); text-anchor: middle; dominant-baseline: central; pointer-events: none; }
   .handle { fill: #fff; stroke: var(--accent); stroke-width: 2; }
+  .paint { position: absolute; inset: 0; pointer-events: none; }
+  .ghost rect, .ghost ellipse, .ghost polygon { fill: none; stroke: var(--accent); stroke-width: 1.5; stroke-dasharray: 5 4; opacity: 0.55; pointer-events: none; vector-effect: non-scaling-stroke; }
+  .ghost.text-ghost rect, .ghost.text-ghost ellipse, .ghost.text-ghost polygon { stroke: var(--info); }
+  .panel.text rect, .panel.text ellipse, .panel.text polygon { fill: color-mix(in srgb, var(--info) 12%, transparent); stroke: var(--info); stroke-width: 2; }
+  .panel.text.hover rect, .panel.text.hover ellipse, .panel.text.hover polygon { fill: color-mix(in srgb, var(--info) 22%, transparent); }
+  .panel.text.selected rect, .panel.text.selected ellipse, .panel.text.selected polygon { fill: color-mix(in srgb, var(--info) 26%, transparent); stroke-width: 3; }
+  .panel.text.painted rect, .panel.text.painted ellipse, .panel.text.painted polygon { fill: transparent; stroke-dasharray: 4 3; }
+  .panel.text .badge { fill: var(--info); }
+  .panel.text .badge-n { font-size: 11px; }
   .vertex-h { cursor: move; }
   .vertex-h.on { fill: var(--accent); stroke: #fff; stroke-width: 2.5; }
   .mid { cursor: copy; }

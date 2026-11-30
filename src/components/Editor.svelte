@@ -2,13 +2,15 @@
   import { untrack } from 'svelte';
   import type { Manifest, Panel } from 'koma-js';
   import type { Opened } from '../lib/open.ts';
-  import { EditorState } from '../lib/editor.svelte.ts';
+  import { EditorState, fingerprint } from '../lib/editor.svelte.ts';
   import { detectPage, detectStrip } from '../lib/detect.ts';
   import { categoryLabel, genreLabel, langName } from '../lib/labels.ts';
   import PageImage from './ui/PageImage.svelte';
   import Canvas from './editor/Canvas.svelte';
   import Toolbar from './editor/Toolbar.svelte';
   import PanelList from './editor/PanelList.svelte';
+  import TextList from './editor/TextList.svelte';
+  import LangsDialog from './editor/LangsDialog.svelte';
   import Problems from './editor/Problems.svelte';
   import SaveDialog from './editor/SaveDialog.svelte';
   import Reader from './reader/Reader.svelte';
@@ -17,13 +19,14 @@
   import { pickTarget, saveCbz, saveSidecar, suggestedName, type SaveKind } from '../lib/save.ts';
   import { dropRecovery, saveRecovery } from '../lib/recovery.ts';
 
-  let { opened, manifest, session, onwizard, onclose }: {
-    opened: Opened; manifest: Manifest; session: Session; onwizard: (doc: Manifest) => void; onclose: () => void;
+  let { opened, manifest, extra, session, onwizard, onclose }: {
+    opened: Opened; manifest: Manifest; extra: { name: string; data: unknown }[]; session: Session;
+    onwizard: (doc: Manifest, extra: { name: string; data: unknown }[]) => void; onclose: () => void;
   } = $props();
 
   // El editor trabaja sobre su propia copia; al volver al asistente se la devuelve a la app.
   // svelte-ignore state_referenced_locally
-  const ed = new EditorState(manifest);
+  const ed = new EditorState(manifest, extra);
   const pages = $derived(ed.doc.pages);
   const md = $derived(ed.doc.metadata ?? {});
   const scrolled = $derived(md.layout === 'scrolled');
@@ -34,7 +37,13 @@
 
   let canvas = $state<Canvas>();
   let help = $state(false);
-  let tab = $state<'panels' | 'problems'>('panels');
+  let tab = $state<'panels' | 'texts' | 'problems'>('panels');
+  let langsOpen = $state(false);
+  /** Las pestañas de viñetas y textos son también la capa que se edita en la página. */
+  function showTab(t: 'panels' | 'texts' | 'problems') {
+    tab = t;
+    if (t !== 'problems') { ed.layer = t; if (ed.tool !== 'select' && t === 'texts') ed.tool = 'select'; }
+  }
   /** Vista de lectura abierta, desde dónde. */
   let reading = $state<{ page: number; panel?: string }>();
   const read = () => { reading = { page: ed.current, panel: ed.selected }; };
@@ -53,7 +62,7 @@
   });
   $effect(() => {
     void ed.version; void headsTick;
-    const t = setTimeout(() => { issues = vctx.check(snapshot()); }, 250);
+    const t = setTimeout(() => { issues = vctx.check(snapshot(), ed.extras()); }, 250);
     return () => clearTimeout(t);
   });
 
@@ -63,9 +72,10 @@
     void ed.version; void session.saved;
     const t = setTimeout(async () => {
       const doc = snapshot();
-      dirty = JSON.stringify(doc) !== session.saved;
+      const extras = ed.extras();
+      dirty = fingerprint(doc, extras) !== session.saved;
       if (!dirty) { session.backupAt = undefined; await dropRecovery(session.key); return; }
-      if (await saveRecovery({ key: session.key, name: opened.name, savedAt: Date.now(), manifest: doc })) session.backupAt = Date.now();
+      if (await saveRecovery({ key: session.key, name: opened.name, savedAt: Date.now(), manifest: doc, extra: extras })) session.backupAt = Date.now();
     }, 600);
     return () => clearTimeout(t);
   });
@@ -85,7 +95,7 @@
   /** Ctrl+S: si ya se guardó en un fichero y no hay errores, vuelve a guardar ahí sin preguntar. */
   function quickSave() {
     if (saving) return;
-    const issuesNow = vctx.check(snapshot());
+    const issuesNow = vctx.check(snapshot(), ed.extras());
     issues = issuesNow;
     if (session.target?.kind === 'file' && !issuesNow.some((i) => i.level === 'error')) save(session.kind, true);
     else { saveError = undefined; saveOpen = true; }
@@ -98,9 +108,10 @@
       const target = again && session.target?.kind === 'file' ? session.target : await pickTarget(suggestedName(opened, kind), kind);
       if (!target) return;
       saving = { done: 0, total: kind === 'cbz' ? opened.files.length : 1 };
-      if (kind === 'cbz') await saveCbz(doc, opened, target, (done, total) => { saving = { done, total }; });
+      const extras = ed.extras();
+      if (kind === 'cbz') await saveCbz(doc, extras, opened, target, (done, total) => { saving = { done, total }; });
       else await saveSidecar(doc, target);
-      session.saved = JSON.stringify(doc);
+      session.saved = fingerprint(doc, extras);
       session.savedAt = Date.now();
       session.kind = kind;
       session.target = target.kind === 'file' ? target : undefined;
@@ -115,10 +126,12 @@
     }
   }
 
-  function goTo(page?: number, panel?: string) {
+  /** Ir a lo que señala un problema: la página y, si lo hay, la viñeta o el texto (en su capa). */
+  function goTo(page?: number, panel?: string, text?: string) {
     if (page === undefined) return;
     ed.goTo(page);
-    if (panel) ed.selected = panel;
+    if (text) { ed.layer = 'texts'; ed.selected = text; }
+    else if (panel) { ed.layer = 'panels'; ed.selected = panel; }
   }
 
   // --- Detección automática --------------------------------------------------------------------
@@ -191,7 +204,7 @@
   function onkeydown(e: KeyboardEvent) {
     const target = e.target as HTMLElement;
     if (target.closest('input, textarea, select, [contenteditable]')) return;
-    if (saveOpen || reading) return;
+    if (saveOpen || reading || langsOpen) return;
     if (help) { if (e.key === 'Escape' || e.key === '?') { help = false; e.preventDefault(); } return; }
     if (canvas?.isDrafting() && ['Escape', 'Enter', 'Backspace'].includes(e.key)) return;
     const mod = e.metaKey || e.ctrlKey;
@@ -208,7 +221,7 @@
     else if (key === 'r') ed.tool = 'rect';
     else if (key === 'e') ed.tool = 'ellipse';
     else if (key === 'p') ed.tool = 'polygon';
-    else if (key === 'd') detectHere();
+    else if (key === 'd' && ed.layer === 'panels') detectHere();
     else if (key === 'l') read();
     else if (key === '?') help = true;
     else if (key === '+' || key === '=') canvas?.zoomBy(1.25);
@@ -220,9 +233,10 @@
       if (ed.vertex === undefined) ed.remove();
       else if (!ed.removeVertex()) ed.toast = { text: 'Un polígono necesita al menos 3 vértices' };
     }
-    else if (key === 'Tab' && ed.panels.length) ed.cycle(e.shiftKey ? -1 : 1);
+    else if (key === 'Tab' && ed.items.length) ed.cycle(e.shiftKey ? -1 : 1);
+    else if (key === 't') showTab(ed.layer === 'panels' ? 'texts' : 'panels');
     else if ((key === '[' || key === ']') && ed.selected) {
-      const i = ed.panels.findIndex((v) => v.id === ed.selected);
+      const i = ed.items.findIndex((v) => v.id === ed.selected);
       ed.move(ed.selected, i + (key === '[' ? -1 : 1));
     } else if (key.startsWith('Arrow') && ed.selected) {
       const step = e.shiftKey ? 10 : 1;
@@ -247,7 +261,7 @@
 
   const SHORTCUTS: [string, string][] = [
     ['L', 'Vista de lectura: recorrer el cómic viñeta a viñeta'], ['V', 'Seleccionar y mover'], ['R · E · P', 'Dibujar rectángulo, elipse o polígono'], ['D', 'Detectar viñetas en la página'],
-    ['Supr', 'Borrar la viñeta seleccionada'], ['Tab', 'Seleccionar la siguiente viñeta'], ['[  ]', 'Adelantar o retrasar en el orden de lectura'],
+    ['T', 'Cambiar entre viñetas y textos'], ['Supr', 'Borrar lo seleccionado'], ['Tab', 'Seleccionar lo siguiente'], ['[  ]', 'Adelantar o retrasar en el orden de lectura'],
     ['Flechas', 'Mover la viñeta (con Mayús, de 10 en 10)'], ['Re Pág · Av Pág', 'Página anterior o siguiente'],
     ['Ctrl+S', 'Guardar (Ctrl+Mayús+S: guardar como)'], ['Ctrl+Z · Ctrl+Mayús+Z', 'Deshacer y rehacer'], ['+ · − · 0', 'Acercar, alejar y ver la página entera'],
     ['Ctrl + rueda', 'Zoom donde está el ratón'], ['Espacio + arrastrar', 'Desplazar la página'],
@@ -266,7 +280,7 @@
       {#if md.unit?.number}<span class="muted">· {md.unit.type === 'volume' ? 'Tomo' : md.unit.type === 'chapter' ? 'Capítulo' : 'Nº'} {md.unit.number}</span>{/if}
     </div>
     <div class="spacer"></div>
-    <button class="valid small" class:bad={nErrors} class:warn={!nErrors && issues.length} onclick={() => (tab = 'problems')}
+    <button class="valid small" class:bad={nErrors} class:warn={!nErrors && issues.length} onclick={() => showTab('problems')}
       title="Comprobación según la especificación Koma">
       {nErrors ? `${nErrors} error${nErrors === 1 ? '' : 'es'}` : issues.length ? `Válido · ${issues.length} aviso${issues.length === 1 ? '' : 's'}` : '✓ Válido'}
     </button>
@@ -278,7 +292,7 @@
       {:else if session.saved}Sin cambios
       {/if}
     </span>
-    <button class="btn small" onclick={() => onwizard(snapshot())}>Revisar datos</button>
+    <button class="btn small" onclick={() => onwizard(snapshot(), ed.extras())}>Revisar datos</button>
     <button class="btn small" onclick={read} title="Vista de lectura: comprobar el orden viñeta a viñeta (L)">▶ Leer</button>
     <button class="btn small primary" onclick={quickSave} disabled={!!saving} title="Guardar (Ctrl+S)">Guardar</button>
   </header>
@@ -319,13 +333,16 @@
 
   <aside class="side">
     <div class="tabs" role="tablist">
-      <button role="tab" aria-selected={tab === 'panels'} onclick={() => (tab = 'panels')}>Viñetas</button>
-      <button role="tab" aria-selected={tab === 'problems'} onclick={() => (tab = 'problems')}>
+      <button role="tab" aria-selected={tab === 'panels'} onclick={() => showTab('panels')} title="Viñetas de la página (T)">Viñetas</button>
+      <button role="tab" aria-selected={tab === 'texts'} onclick={() => showTab('texts')} title="Bocadillos y textos de la página (T)">Textos</button>
+      <button role="tab" aria-selected={tab === 'problems'} onclick={() => showTab('problems')}>
         Problemas {#if issues.length}<span class="badge" class:bad={nErrors}>{issues.length}</span>{/if}
       </button>
     </div>
     {#if tab === 'panels'}
       <PanelList {ed} file={fileOf(ed.current)} busy={!!job} ondetect={detectHere} ondetectall={detectEmpty} />
+    {:else if tab === 'texts'}
+      <TextList {ed} onlangs={() => (langsOpen = true)} />
     {:else}
       <Problems {issues} doc={ed.doc} ongo={goTo} />
     {/if}
@@ -343,14 +360,18 @@
 </div>
 
 {#if reading}
-  <Reader doc={snapshot()} fileOf={(i) => fileOf(i)} start={reading}
+  <Reader doc={snapshot()} files={$state.snapshot(ed.files)} fileOf={(i) => fileOf(i)} start={reading}
     onclose={(page) => { reading = undefined; ed.goTo(page); }}
     onedit={(page, panel) => { reading = undefined; ed.goTo(page); ed.tool = 'select'; if (panel) ed.selected = panel; }} />
 {/if}
 
 {#if saveOpen}
   <SaveDialog {opened} doc={snapshot()} {issues} initial={session.kind} {saving} error={saveError}
-    onsave={(k) => save(k)} onclose={() => (saveOpen = false)} onproblems={() => { saveOpen = false; tab = 'problems'; }} />
+    onsave={(k) => save(k)} onclose={() => (saveOpen = false)} onproblems={() => { saveOpen = false; showTab('problems'); }} />
+{/if}
+
+{#if langsOpen}
+  <LangsDialog {ed} onclose={() => (langsOpen = false)} />
 {/if}
 
 {#if help}

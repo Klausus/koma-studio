@@ -75,11 +75,15 @@ async function write(target: Target, type: string, produce: (sink: (c: Uint8Arra
   }
 }
 
-export async function saveCbz(doc: Manifest, o: Opened, target: Target, onProgress?: (done: number, total: number) => void) {
+export async function saveCbz(doc: Manifest, extras: { name: string; data: unknown }[], o: Opened, target: Target, onProgress?: (done: number, total: number) => void) {
+  // Los ficheros de traducción que había y ya no están (se quitó la traducción) no se copian.
+  const old = new Set(o.extra.map((e) => e.name));
+  const source = o.files.filter((f) => !old.has(f.name));
   let done = 0;
-  const total = o.files.length;
-  const files: InputFile[] = o.files.map((f) => ({ ...f, read: async () => { const b = await f.read(); onProgress?.(++done, total); return b; } }));
-  await write(target, 'application/vnd.comicbook+zip', (sink) => writeCbz(doc, files, sink, o.extra));
+  const total = source.length;
+  const files: InputFile[] = source.map((f) => ({ ...f, read: async () => { const b = await f.read(); onProgress?.(++done, total); return b; } }));
+  await write(target, 'application/vnd.comicbook+zip', (sink) => writeCbz(doc, files, sink, extras));
+  o.extra = extras;
   if (target.kind === 'file') await repoint(o, target.handle);
 }
 
