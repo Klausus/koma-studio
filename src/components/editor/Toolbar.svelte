@@ -25,7 +25,7 @@
       ✨ {ed.doc.metadata?.layout === 'scrolled' ? 'Detectar en la tira' : 'Detectar viñetas'}
     </button>
   {:else}
-    <span class="layer small">Textos</span>
+    <button class="btn small primary text" disabled={busy} onclick={ondetect} title="Detectar bocadillos y cartelas automáticamente (D)">✨ Detectar bocadillos</button>
   {/if}
   <span class="sep" aria-hidden="true"></span>
   <button class="tool" disabled={!ed.canUndo} title="Deshacer (Ctrl+Z)" aria-label="Deshacer" onclick={() => ed.undo()}>
@@ -51,6 +51,6 @@
   .tool svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
   .tool kbd { position: absolute; right: 2px; bottom: 1px; font: 600 9px var(--font); opacity: 0.55; }
   .btn { white-space: nowrap; }
-  .layer { padding: 0 10px; font-weight: 700; color: var(--info); }
+  .btn.text { background: var(--info); }
   .sep { width: 1px; height: 24px; background: var(--line); margin: 0 4px; }
 </style>

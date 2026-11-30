@@ -2,8 +2,8 @@
 // la capa (viñetas o textos), la herramienta y la selección, y el historial para deshacer y rehacer.
 // Cada cambio guarda cómo estaba la página antes (viñetas, regiones de texto y lo que dicen en cada
 // traducción), así deshacer es inmediato y vuelve a la página donde se hizo.
-import { convertShape, insertOnEdge, longestEdge, removeVertex, translate, center, contains, area, type ShapeType } from './geometry.ts';
-import { canonicalLang, orderPanels, type Manifest, type Page, type Panel, type Shape, type TextRegion, type TranslationFile, type TranslationRef } from 'koma-js';
+import { convertShape, insertOnEdge, longestEdge, removeVertex, translate, center, contains, area, bbox, type ShapeType } from './geometry.ts';
+import { canonicalLang, orderPanels, type DetectedBubble, type Manifest, type Page, type Panel, type Shape, type TextRegion, type TranslationFile, type TranslationRef } from 'koma-js';
 
 export type Tool = 'select' | 'rect' | 'ellipse' | 'polygon';
 export type Layer = 'panels' | 'texts';
@@ -239,8 +239,8 @@ export class EditorState {
   }
 
   /** Viñeta de la página que contiene un punto (la más pequeña, si hay varias). */
-  panelAt(p: [number, number]) {
-    return [...this.panels].filter((v) => contains(v.shape, p)).sort((a, b) => area(a.shape) - area(b.shape))[0];
+  panelAt(p: [number, number], page = this.current) {
+    return [...(this.doc.pages[page].panels ?? [])].filter((v) => contains(v.shape, p)).sort((a, b) => area(a.shape) - area(b.shape))[0];
   }
 
   /** Dibuja un elemento nuevo en la capa actual. */
@@ -333,20 +333,7 @@ export class EditorState {
       this.toast = { text: `Viñetas ordenadas ${this.rtl ? 'de derecha a izquierda' : 'de izquierda a derecha'}`, undo: true };
       return;
     }
-    this.change('ordenar textos', () => {
-      const texts = clone(this.page.texts!);
-      const groups = new Map<string, TextRegion[]>();
-      for (const t of texts) {
-        const key = t.panel && this.panels.some((v) => v.id === t.panel) ? t.panel : '';
-        groups.set(key, [...(groups.get(key) ?? []), t]);
-      }
-      const keys = [...this.panels.map((v) => v.id), ''];
-      this.page.texts = keys.flatMap((k) => {
-        const g = groups.get(k) ?? [];
-        const shapes = g.map((t) => t.shape);
-        return orderPanels(shapes, dir, 0.01).map((sh) => g[shapes.indexOf(sh)]);
-      });
-    });
+    this.change('ordenar textos', () => this.orderTexts(this.current));
     this.toast = { text: 'Textos ordenados por viñeta y sentido de lectura', undo: true };
   }
 
@@ -404,6 +391,58 @@ export class EditorState {
   }
 
   // --- Regiones de texto ----------------------------------------------------------------------
+
+  /** Ordena los textos de una página: por la viñeta a la que pertenecen y, dentro, por cortes X-Y. */
+  private orderTexts(page: number) {
+    const pg = this.doc.pages[page];
+    if (!pg.texts?.length) return;
+    const dir = this.rtl ? 'rtl' : 'ltr';
+    const panels = pg.panels ?? [];
+    const texts = clone(pg.texts);
+    const groups = new Map<string, TextRegion[]>();
+    for (const t of texts) {
+      const key = t.panel && panels.some((v) => v.id === t.panel) ? t.panel : '';
+      groups.set(key, [...(groups.get(key) ?? []), t]);
+    }
+    pg.texts = [...panels.map((v) => v.id), ''].flatMap((k) => {
+      const g = groups.get(k) ?? [];
+      const shapes = g.map((t) => t.shape);
+      return orderPanels(shapes, dir, 0.01).map((sh) => g[shapes.indexOf(sh)]);
+    });
+  }
+
+  /**
+   * Añade los bocadillos detectados en varias páginas (un solo paso del historial). No toca lo que
+   * ya hay: se saltan los que se solapan con una región existente. Devuelve cuántos se añadieron.
+   */
+  addDetectedTexts(results: Map<number, DetectedBubble[]>, label = 'detectar bocadillos'): number {
+    let added = 0;
+    for (const [page, found] of results) {
+      const pg = this.doc.pages[page];
+      const existing = (pg.texts ?? []).map((t) => bbox(t.shape));
+      const fresh = found.filter((b) => {
+        const nb = bbox(b.shape);
+        return !existing.some((e) => {
+          const ix = Math.max(0, Math.min(e.x1, nb.x1) - Math.max(e.x0, nb.x0)), iy = Math.max(0, Math.min(e.y1, nb.y1) - Math.max(e.y0, nb.y0));
+          const inter = ix * iy, small = Math.min((e.x1 - e.x0) * (e.y1 - e.y0), (nb.x1 - nb.x0) * (nb.y1 - nb.y0));
+          return small > 0 && inter / small > 0.3;
+        });
+      });
+      if (!fresh.length) continue;
+      this.begin(label, page);
+      if (!pg.texts) pg.texts = [];
+      for (const b of fresh) {
+        const id = this.newId('texts', pg);
+        const panel = this.panelAt(center(b.shape), page)?.id;
+        pg.texts.push({ id, kind: b.kind, shape: b.shape, ...(panel ? { panel } : {}) });
+        added++;
+      }
+      this.orderTexts(page);
+    }
+    this.commit();
+    if (results.has(this.current) && this.layer === 'texts') this.selected = undefined;
+    return added;
+  }
 
   private region(id: string) { return this.texts.find((t) => t.id === id); }
 

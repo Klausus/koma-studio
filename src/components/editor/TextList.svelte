@@ -3,7 +3,8 @@
   import { kindName, TEXT_KINDS, translationName } from '../../lib/labels.ts';
   import ShapeControls from './ShapeControls.svelte';
 
-  let { ed, onlangs }: { ed: EditorState; onlangs: () => void } = $props();
+  let { ed, busy, onlangs, ondetect, ondetectall }: { ed: EditorState; busy: boolean; onlangs: () => void; ondetect: () => void; ondetectall: () => void } = $props();
+  const empty = $derived(ed.doc.pages.filter((p) => !p.texts?.length).length);
 
   const sel = $derived(ed.layer === 'texts' ? ed.texts.find((t) => t.id === ed.selected) : undefined);
   const selIndex = $derived(sel ? ed.texts.findIndex((t) => t.id === sel.id) : -1);
@@ -130,8 +131,15 @@
   {:else}
     <div class="empty">
       <p><strong>Esta página no tiene textos.</strong></p>
-      <p class="small muted">Dibuja cada bocadillo, cartela u onomatopeya con <kbd>R</kbd>, <kbd>E</kbd> o <kbd>P</kbd> y escribe lo que dice. Se enlaza solo a su viñeta.</p>
+      <p class="small muted">Detecta los bocadillos y cartelas, o dibújalos con <kbd>R</kbd>, <kbd>E</kbd> o <kbd>P</kbd> (también las onomatopeyas). Se enlazan solos a su viñeta.</p>
+      <button class="btn small primary text" disabled={busy} onclick={ondetect}>✨ Detectar bocadillos</button>
     </div>
+  {/if}
+
+  {#if empty > 0}
+    <footer>
+      <button class="btn small" disabled={busy} onclick={ondetectall}>Detectar bocadillos en {empty === 1 ? 'la página sin textos' : `${empty} páginas sin textos`}</button>
+    </footer>
   {/if}
 </section>
 
@@ -172,5 +180,7 @@
   .empty { display: grid; gap: 8px; padding: 14px; border: 1px dashed var(--line); border-radius: var(--r); }
   .empty p { margin: 0; }
   .empty .btn { justify-self: start; }
+  .btn.text { background: var(--info); }
+  footer { padding-top: 6px; border-top: 1px solid var(--line); }
   kbd { padding: 0 5px; border: 1px solid var(--line); border-radius: 4px; font: 600 12px var(--font); background: var(--surface); }
 </style>

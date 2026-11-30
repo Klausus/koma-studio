@@ -1,9 +1,9 @@
 <script lang="ts">
   import { untrack } from 'svelte';
-  import type { Manifest, Panel } from 'koma-js';
+  import type { DetectedBubble, Manifest, Panel } from 'koma-js';
   import type { Opened } from '../lib/open.ts';
   import { EditorState, fingerprint } from '../lib/editor.svelte.ts';
-  import { detectPage, detectStrip } from '../lib/detect.ts';
+  import { detectPage, detectStrip, detectTexts } from '../lib/detect.ts';
   import { categoryLabel, genreLabel, langName } from '../lib/labels.ts';
   import PageImage from './ui/PageImage.svelte';
   import Canvas from './editor/Canvas.svelte';
@@ -159,6 +159,40 @@
 
   const dir = (): 'rtl' | 'ltr' => (ed.rtl ? 'rtl' : 'ltr');
 
+  // --- Detección de bocadillos -----------------------------------------------------------------
+  /** Altura de letra del rotulado medida en páginas anteriores: ayuda en las que tienen poco texto. */
+  let letterHeight: number | undefined;
+
+  async function runTexts(label: string, indexes: number[]) {
+    if (job || !indexes.length) return;
+    const ctrl = new AbortController();
+    job = { label, done: 0, total: indexes.length, ctrl };
+    const found = new Map<number, DetectedBubble[]>();
+    try {
+      for (const i of indexes) {
+        if (ctrl.signal.aborted) break;
+        const f = fileOf(i);
+        if (f) {
+          const r = await detectTexts(f, letterHeight);
+          if (r.letterHeight) letterHeight = r.letterHeight;
+          if (r.bubbles.length) found.set(i, r.bubbles);
+        }
+        if (job) job.done++;
+      }
+    } catch (e) {
+      ed.toast = { text: `No se han podido detectar: ${(e as Error).message}` };
+    }
+    const cancelled = ctrl.signal.aborted;
+    job = undefined;
+    // De una vez: un solo «deshacer» lo quita todo. Lo que ya estaba dibujado no se toca.
+    const n = ed.addDetectedTexts(found, label);
+    if (n) ed.toast = { text: `${cancelled ? 'Detección parada. ' : ''}${n} bocadillo${n === 1 ? '' : 's'} en ${found.size} página${found.size === 1 ? '' : 's'}. Revisa y escribe lo que dicen.`, undo: true };
+    else if (cancelled) ed.toast = { text: 'Detección cancelada' };
+    else ed.toast = { text: found.size ? 'Ya estaban todos: no hay bocadillos nuevos' : 'No se han encontrado bocadillos: dibújalos con R, E o P' };
+  }
+  const detectTextsHere = () => runTexts('detectar bocadillos', [ed.current]);
+  const detectTextsEmpty = () => runTexts('detectar bocadillos en todas las páginas', pages.map((p, i) => (p.texts?.length ? -1 : i)).filter((i) => i >= 0));
+
   async function detectHere() {
     if (scrolled) return detectWholeStrip();
     const i = ed.current, f = fileOf(i);
@@ -221,7 +255,7 @@
     else if (key === 'r') ed.tool = 'rect';
     else if (key === 'e') ed.tool = 'ellipse';
     else if (key === 'p') ed.tool = 'polygon';
-    else if (key === 'd' && ed.layer === 'panels') detectHere();
+    else if (key === 'd') (ed.layer === 'panels' ? detectHere : detectTextsHere)();
     else if (key === 'l') read();
     else if (key === '?') help = true;
     else if (key === '+' || key === '=') canvas?.zoomBy(1.25);
@@ -260,7 +294,7 @@
   }
 
   const SHORTCUTS: [string, string][] = [
-    ['L', 'Vista de lectura: recorrer el cómic viñeta a viñeta'], ['V', 'Seleccionar y mover'], ['R · E · P', 'Dibujar rectángulo, elipse o polígono'], ['D', 'Detectar viñetas en la página'],
+    ['L', 'Vista de lectura: recorrer el cómic viñeta a viñeta'], ['V', 'Seleccionar y mover'], ['R · E · P', 'Dibujar rectángulo, elipse o polígono'], ['D', 'Detectar viñetas o bocadillos en la página'],
     ['T', 'Cambiar entre viñetas y textos'], ['Supr', 'Borrar lo seleccionado'], ['Tab', 'Seleccionar lo siguiente'], ['[  ]', 'Adelantar o retrasar en el orden de lectura'],
     ['Flechas', 'Mover la viñeta (con Mayús, de 10 en 10)'], ['Re Pág · Av Pág', 'Página anterior o siguiente'],
     ['Ctrl+S', 'Guardar (Ctrl+Mayús+S: guardar como)'], ['Ctrl+Z · Ctrl+Mayús+Z', 'Deshacer y rehacer'], ['+ · − · 0', 'Acercar, alejar y ver la página entera'],
@@ -310,14 +344,14 @@
 
   <main class="stage">
     <div class="tools">
-      <Toolbar {ed} busy={!!job} ondetect={detectHere} onzoom={(f) => canvas?.zoomBy(f)} onfit={() => canvas?.fitPage()} onhelp={() => (help = true)} />
+      <Toolbar {ed} busy={!!job} ondetect={() => (ed.layer === 'panels' ? detectHere : detectTextsHere)()} onzoom={(f) => canvas?.zoomBy(f)} onfit={() => canvas?.fitPage()} onhelp={() => (help = true)} />
     </div>
     <div class="canvas"><Canvas bind:this={canvas} {ed} file={fileOf(ed.current)} /></div>
     {#if job}
       <div class="job card appear" role="status">
         <div class="spinner" aria-hidden="true"></div>
         <div class="grow">
-          <strong class="small">Buscando viñetas… {job.done} de {job.total}</strong>
+          <strong class="small">Buscando {job.label.includes('bocadillos') ? 'bocadillos' : 'viñetas'}… {job.done} de {job.total}</strong>
           <div class="bar-track"><div class="bar-fill" style:width="{(job.done / job.total) * 100}%"></div></div>
         </div>
         <button class="btn small ghost" onclick={() => job?.ctrl.abort()}>Parar</button>
@@ -342,7 +376,7 @@
     {#if tab === 'panels'}
       <PanelList {ed} file={fileOf(ed.current)} busy={!!job} ondetect={detectHere} ondetectall={detectEmpty} />
     {:else if tab === 'texts'}
-      <TextList {ed} onlangs={() => (langsOpen = true)} />
+      <TextList {ed} busy={!!job} onlangs={() => (langsOpen = true)} ondetect={detectTextsHere} ondetectall={detectTextsEmpty} />
     {:else}
       <Problems {issues} doc={ed.doc} ongo={goTo} />
     {/if}

@@ -1,6 +1,6 @@
 // Detección de viñetas en el navegador: el propio navegador decodifica la imagen (JPEG, PNG, WebP,
 // AVIF...) ya reducida y koma-js analiza los píxeles. En webtoon, la tira entera de una pasada.
-import { assignPanels, detectPanels, StripDetector, type InputFile, type Page, type Panel, type Pixels, type ReadingDirection } from 'koma-js';
+import { analyseBubbles, assignPanels, detectPanels, StripDetector, type DetectedBubble, type InputFile, type Page, type Panel, type Pixels, type ReadingDirection } from 'koma-js';
 
 /** Decodifica una imagen reducida a `maxWidth` de ancho (o a su tamaño, si es menor). */
 export async function decodeImage(file: InputFile, maxWidth = 800): Promise<Pixels> {
@@ -40,4 +40,14 @@ export async function detectStrip(pages: Page[], fileOf: (p: Page) => InputFile 
   const warnings: string[] = [];
   assignPanels(out, panels, starts, heights, warnings);
   return { pages: out, warnings };
+}
+
+/**
+ * Bocadillos y cartelas de una página. `letterHeight` es la altura de letra del rotulado medida en
+ * otras páginas del libro (ayuda en las que tienen poco texto); se devuelve la de esta, si se pudo medir.
+ */
+export async function detectTexts(file: InputFile, letterHeight?: number): Promise<{ bubbles: DetectedBubble[]; letterHeight?: number }> {
+  // Sin reducir en el navegador (su suavizado cambia el grosor de las letras): reduce koma-js, igual
+  // que en Node, donde está ajustado el detector.
+  return analyseBubbles(await decodeImage(file, 2400), letterHeight ? { letterHeight } : {});
 }
