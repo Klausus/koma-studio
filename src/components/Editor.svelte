@@ -106,6 +106,8 @@
     if (mod && key === 'z') e.shiftKey ? ed.redo() : ed.undo();
     else if (mod && key === 'y') ed.redo();
     else if (mod) handled = false;
+    // Mayús + R/E/P convierte la viñeta seleccionada en esa forma.
+    else if (e.shiftKey && ed.selected && (key === 'r' || key === 'e' || key === 'p')) ed.setType(key === 'r' ? 'rect' : key === 'e' ? 'ellipse' : 'polygon');
     else if (key === 'v') ed.tool = 'select';
     else if (key === 'r') ed.tool = 'rect';
     else if (key === 'e') ed.tool = 'ellipse';
@@ -115,8 +117,12 @@
     else if (key === '+' || key === '=') canvas?.zoomBy(1.25);
     else if (key === '-') canvas?.zoomBy(1 / 1.25);
     else if (key === '0') canvas?.fitPage();
-    else if (key === 'Escape') { if (ed.tool !== 'select') ed.tool = 'select'; else ed.selected = undefined; }
-    else if ((key === 'Delete' || key === 'Backspace') && ed.selected) ed.remove();
+    else if (key === 'Escape') { if (ed.tool !== 'select') ed.tool = 'select'; else if (ed.vertex !== undefined) ed.vertex = undefined; else ed.selected = undefined; }
+    // Con un vértice elegido, Supr quita el vértice; si no, la viñeta.
+    else if ((key === 'Delete' || key === 'Backspace') && ed.selected) {
+      if (ed.vertex === undefined) ed.remove();
+      else if (!ed.removeVertex()) ed.toast = { text: 'Un polígono necesita al menos 3 vértices' };
+    }
     else if (key === 'Tab' && ed.panels.length) ed.cycle(e.shiftKey ? -1 : 1);
     else if ((key === '[' || key === ']') && ed.selected) {
       const i = ed.panels.findIndex((v) => v.id === ed.selected);
@@ -148,7 +154,8 @@
     ['Flechas', 'Mover la viñeta (con Mayús, de 10 en 10)'], ['Re Pág · Av Pág', 'Página anterior o siguiente'],
     ['Ctrl+Z · Ctrl+Mayús+Z', 'Deshacer y rehacer'], ['+ · − · 0', 'Acercar, alejar y ver la página entera'],
     ['Ctrl + rueda', 'Zoom donde está el ratón'], ['Espacio + arrastrar', 'Desplazar la página'],
-    ['Doble clic', 'Añadir un vértice al polígono (Alt+clic lo quita)'], ['Esc', 'Cancelar o deseleccionar'],
+    ['Mayús + R · E · P', 'Convertir la viñeta en rectángulo, elipse o polígono'],
+    ['+ en un lado', 'Arrastrar para añadir un vértice (o doble clic en el borde)'], ['Alt+clic', 'Quitar un vértice'], ['Esc', 'Cancelar o deseleccionar'],
   ];
 </script>
 

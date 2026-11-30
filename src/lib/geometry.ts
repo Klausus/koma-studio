@@ -110,3 +110,58 @@ export function insertVertex(s: Extract<Shape, { type: 'polygon' }>, p: Pt): Sha
   pts.splice(best + 1, 0, [r4(clamp01(p[0])), r4(clamp01(p[1]))]);
   return { ...s, points: pts };
 }
+
+export type ShapeType = Shape['type'];
+type Polygon = Extract<Shape, { type: 'polygon' }>;
+
+/**
+ * Convierte una forma en otra conservando lo que ocupa: el rectángulo pasa a polígono con sus cuatro
+ * esquinas (para ajustarlo después), la elipse a un polígono de 12 lados que la sigue, y cualquiera a
+ * rectángulo o elipse a partir de su caja.
+ */
+export function convertShape(s: Shape, type: ShapeType): Shape {
+  if (s.type === type) return s;
+  const b = bbox(s);
+  if (type === 'rect') return rectFrom([b.x0, b.y0], [b.x1, b.y1]);
+  if (type === 'ellipse') return ellipseFrom([b.x0, b.y0], [b.x1, b.y1]);
+  if (s.type === 'ellipse') {
+    const n = 12;
+    const points = Array.from({ length: n }, (_, i) => {
+      const a = -Math.PI / 2 + (i * 2 * Math.PI) / n;
+      return [r4(clamp01(s.cx + s.rx * Math.cos(a))), r4(clamp01(s.cy + s.ry * Math.sin(a)))] as Pt;
+    });
+    return { type: 'polygon', points };
+  }
+  return { type: 'polygon', points: [[b.x0, b.y0], [b.x1, b.y0], [b.x1, b.y1], [b.x0, b.y1]].map(([x, y]) => [r4(x), r4(y)] as Pt) };
+}
+
+/** Punto medio de cada lado del polígono (el lado i va del vértice i al siguiente). */
+export function midpoints(s: Polygon): Pt[] {
+  return s.points.map((a, i) => {
+    const b = s.points[(i + 1) % s.points.length];
+    return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] as Pt;
+  });
+}
+
+/** Añade un vértice en el lado `edge`, en el punto `p` (por defecto, su punto medio). */
+export function insertOnEdge(s: Polygon, edge: number, p = midpoints(s)[edge]): Polygon {
+  const pts = [...s.points];
+  pts.splice(edge + 1, 0, [r4(clamp01(p[0])), r4(clamp01(p[1]))]);
+  return { ...s, points: pts };
+}
+
+/** Lado más largo (donde añadir un vértice cuando no se dice dónde). */
+export function longestEdge(s: Polygon, aspect = 1): number {
+  let best = 0, len = -1;
+  s.points.forEach((a, i) => {
+    const b = s.points[(i + 1) % s.points.length];
+    const l = Math.hypot((b[0] - a[0]) * aspect, b[1] - a[1]);
+    if (l > len) { len = l; best = i; }
+  });
+  return best;
+}
+
+/** Quita un vértice; un polígono necesita al menos tres. */
+export function removeVertex(s: Polygon, i: number): Polygon {
+  return s.points.length > 3 ? { ...s, points: s.points.filter((_, k) => k !== i) } : s;
+}

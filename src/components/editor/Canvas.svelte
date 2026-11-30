@@ -2,7 +2,7 @@
   import { untrack } from 'svelte';
   import type { InputFile, Shape } from 'koma-js';
   import type { EditorState } from '../../lib/editor.svelte.ts';
-  import { area, bbox, contains, dragHandle, ellipseFrom, handles, insertVertex, isTiny, r4, rectFrom, translate, type Pt } from '../../lib/geometry.ts';
+  import { area, bbox, contains, dragHandle, ellipseFrom, handles, insertOnEdge, insertVertex, isTiny, midpoints, r4, rectFrom, translate, type Pt } from '../../lib/geometry.ts';
   import PageImage from '../ui/PageImage.svelte';
 
   let { ed, file }: { ed: EditorState; file?: InputFile } = $props();
@@ -85,13 +85,25 @@
       return;
     }
     // Seleccionar: tirador, viñeta o fondo.
-    const h = (e.target as Element).closest('[data-handle]')?.getAttribute('data-handle');
+    const target = e.target as Element;
+    const h = target.closest('[data-handle]')?.getAttribute('data-handle');
+    const mid = target.closest('[data-mid]')?.getAttribute('data-mid');
     const sel = ed.selectedPanel;
+    if (mid != null && sel?.shape.type === 'polygon') {
+      // Tirar del punto medio de un lado crea ahí un vértice nuevo y lo arrastra.
+      const edge = Number(mid);
+      const shape = insertOnEdge($state.snapshot(sel.shape) as Extract<Shape, { type: 'polygon' }>, edge);
+      ed.begin('añadir vértice');
+      ed.setShape(sel.id, shape);
+      ed.vertex = edge + 1;
+      drag = { kind: 'handle', id: sel.id, handle: `v${edge + 1}`, orig: structuredClone(shape) };
+      return;
+    }
     if (h && sel) {
-      if (e.altKey && sel.shape.type === 'polygon' && sel.shape.points.length > 3) {
+      if (sel.shape.type === 'polygon') {
         const i = Number(h.slice(1));
-        ed.change('quitar vértice', () => ed.setShape(sel.id, { ...sel.shape, points: (sel.shape as Extract<Shape, { type: 'polygon' }>).points.filter((_, k) => k !== i) } as Shape));
-        return;
+        if (e.altKey) { ed.removeVertex(i); return; }
+        ed.vertex = i;
       }
       ed.begin('ajustar viñeta');
       drag = { kind: 'handle', id: sel.id, handle: h, orig: structuredClone($state.snapshot(sel.shape)) as Shape };
@@ -137,7 +149,10 @@
     if (ed.tool === 'polygon') { finishPolygon(); return; }
     const sel = ed.selectedPanel;
     if (ed.tool === 'select' && sel?.shape.type === 'polygon') {
-      ed.change('añadir vértice', () => ed.setShape(sel.id, insertVertex(sel.shape as Extract<Shape, { type: 'polygon' }>, norm(e))));
+      const s = $state.snapshot(sel.shape) as Extract<Shape, { type: 'polygon' }>;
+      const next = insertVertex(s, norm(e)) as Extract<Shape, { type: 'polygon' }>;
+      ed.change('añadir vértice', () => ed.setShape(sel.id, next));
+      ed.vertex = next.points.findIndex((p, i) => p !== s.points[i]);
     }
   }
 
@@ -208,10 +223,33 @@
       {/each}
 
       {#if ed.selectedPanel}
-        {#each handles(ed.selectedPanel.shape) as hd (hd.id)}
+        {@const sel = ed.selectedPanel.shape}
+        {#if sel.type === 'polygon' && !drag}
+          <!-- Puntos medios: tirar de uno añade un vértice. Solo en lados con sitio para ellos. -->
+          {#each midpoints(sel) as m, i}
+            {@const a = toPx(sel.points[i])}
+            {@const b = toPx(sel.points[(i + 1) % sel.points.length])}
+            {#if Math.hypot(b[0] - a[0], b[1] - a[1]) > 40}
+              {@const [mx, my] = toPx(m)}
+              <g class="mid" data-mid={i}>
+                <circle cx={mx} cy={my} r="9" class="mid-hit" />
+                <circle cx={mx} cy={my} r="5" />
+                <path d="M{mx - 2.5} {my}h5M{mx} {my - 2.5}v5" />
+                <title>Arrastra para añadir un vértice</title>
+              </g>
+            {/if}
+          {/each}
+        {/if}
+        {#each handles(sel) as hd, i (hd.id)}
           {@const [hx, hy] = toPx(hd.p)}
-          <rect class="handle" data-handle={hd.id} x={hx - 6} y={hy - 6} width="12" height="12" rx="3"
-            style:cursor={hd.id.startsWith('v') ? 'pointer' : ['n', 's'].includes(hd.id) ? 'ns-resize' : ['e', 'w'].includes(hd.id) ? 'ew-resize' : ['nw', 'se'].includes(hd.id) ? 'nwse-resize' : 'nesw-resize'} />
+          {#if sel.type === 'polygon'}
+            <circle class="handle vertex-h" class:on={ed.vertex === i} data-handle={hd.id} cx={hx} cy={hy} r={ed.vertex === i ? 8 : 7}>
+              <title>Arrastra para mover · Alt+clic o Supr para quitarlo</title>
+            </circle>
+          {:else}
+            <rect class="handle" data-handle={hd.id} x={hx - 6} y={hy - 6} width="12" height="12" rx="3"
+              style:cursor={['n', 's'].includes(hd.id) ? 'ns-resize' : ['e', 'w'].includes(hd.id) ? 'ew-resize' : ['nw', 'se'].includes(hd.id) ? 'nwse-resize' : 'nesw-resize'} />
+          {/if}
         {/each}
       {/if}
 
@@ -244,6 +282,14 @@
   .badge { fill: var(--accent); stroke: #fff; stroke-width: 2; }
   .badge-n { fill: #fff; font: 700 13px var(--font); text-anchor: middle; dominant-baseline: central; pointer-events: none; }
   .handle { fill: #fff; stroke: var(--accent); stroke-width: 2; }
+  .vertex-h { cursor: move; }
+  .vertex-h.on { fill: var(--accent); stroke: #fff; stroke-width: 2.5; }
+  .mid { cursor: copy; }
+  .mid circle:not(.mid-hit) { fill: color-mix(in srgb, #fff 85%, transparent); stroke: var(--accent); stroke-width: 1.5; }
+  .mid-hit { fill: transparent; }
+  .mid path { stroke: var(--accent); stroke-width: 1.5; stroke-linecap: round; pointer-events: none; }
+  .mid:hover circle:not(.mid-hit) { fill: var(--accent); }
+  .mid:hover path { stroke: #fff; }
   .draft { fill: color-mix(in srgb, var(--info) 14%, transparent); stroke: var(--info); stroke-width: 2; stroke-dasharray: 6 4; }
   polyline.draft { fill: none; }
   .vertex { fill: var(--info); stroke: #fff; stroke-width: 2; }

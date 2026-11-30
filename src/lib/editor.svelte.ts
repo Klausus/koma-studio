@@ -1,7 +1,7 @@
 // Estado del editor: el documento (manifiesto) que se edita, la página actual, la herramienta y la
 // selección, y el historial para deshacer y rehacer. Cada cambio guarda cómo estaban las viñetas de
 // la página antes, así deshacer es inmediato y vuelve a la página donde se hizo.
-import { translate } from './geometry.ts';
+import { convertShape, insertOnEdge, longestEdge, removeVertex, translate, type ShapeType } from './geometry.ts';
 import { orderPanels, type Manifest, type Page, type Panel, type Shape } from 'koma-js';
 
 export type Tool = 'select' | 'rect' | 'ellipse' | 'polygon';
@@ -16,7 +16,12 @@ export class EditorState {
   doc = $state() as Manifest;
   current = $state(0);
   tool = $state<Tool>('select');
-  selected = $state<string>();
+  #selected = $state<string>();
+  /** Viñeta seleccionada; al cambiarla se olvida el vértice elegido. */
+  get selected() { return this.#selected; }
+  set selected(id: string | undefined) { if (id !== this.#selected) { this.#selected = id; this.vertex = undefined; } }
+  /** Vértice elegido del polígono seleccionado (para quitarlo con Supr o el botón). */
+  vertex = $state<number>();
   /** Aviso breve con opción de deshacer. */
   toast = $state<{ text: string; undo?: boolean }>();
   private undoStack: Step[] = $state([]);
@@ -90,7 +95,7 @@ export class EditorState {
     for (const c of s.changes) this.restore(c.page, c.before);
     this.redoStack.push(s);
     if (s.changes.length === 1) this.current = s.changes[0].page;
-    this.selected = undefined;
+    this.keepSelection();
     this.toast = { text: `Deshecho: ${s.label}` };
   }
   redo() {
@@ -99,7 +104,14 @@ export class EditorState {
     for (const c of s.changes) this.restore(c.page, c.after);
     this.undoStack.push(s);
     if (s.changes.length === 1) this.current = s.changes[0].page;
+    this.keepSelection();
     this.toast = { text: `Rehecho: ${s.label}` };
+  }
+
+  /** Tras deshacer o rehacer, la selección sigue si la viñeta sigue en la página. */
+  private keepSelection() {
+    if (!this.panels.some((v) => v.id === this.selected)) this.selected = undefined;
+    this.vertex = undefined;
   }
 
   // --- Viñetas -----------------------------------------------------------------------------
@@ -169,6 +181,35 @@ export class EditorState {
     const v = this.selectedPanel, pg = this.page;
     if (!v || !pg) return;
     this.change('mover viñeta', () => this.setShape(v.id, translate(v.shape, dx / pg.width, dy / pg.height)));
+  }
+
+  /** Cambia el tipo de forma de la viñeta seleccionada conservando lo que ocupa. */
+  setType(type: ShapeType) {
+    const v = this.selectedPanel;
+    if (!v || v.shape.type === type) return;
+    const names = { rect: 'rectángulo', ellipse: 'elipse', polygon: 'polígono' };
+    this.change(`convertir en ${names[type]}`, () => this.setShape(v.id, convertShape($state.snapshot(v.shape) as Shape, type)));
+    this.vertex = undefined;
+  }
+
+  /** Añade un vértice al polígono seleccionado: en el lado `edge` o, si no se dice, en el más largo. */
+  addVertex(edge?: number, at?: [number, number]) {
+    const v = this.selectedPanel, pg = this.page;
+    if (!v || v.shape.type !== 'polygon' || !pg) return;
+    const s = $state.snapshot(v.shape) as Extract<Shape, { type: 'polygon' }>;
+    const e = edge ?? longestEdge(s, pg.width / pg.height);
+    this.change('añadir vértice', () => this.setShape(v.id, insertOnEdge(s, e, at)));
+    this.vertex = e + 1;
+  }
+
+  /** Quita un vértice del polígono seleccionado (el elegido, si no se dice cuál). */
+  removeVertex(i = this.vertex) {
+    const v = this.selectedPanel;
+    if (!v || v.shape.type !== 'polygon' || i === undefined || v.shape.points.length <= 3) return false;
+    const s = $state.snapshot(v.shape) as Extract<Shape, { type: 'polygon' }>;
+    this.change('quitar vértice', () => this.setShape(v.id, removeVertex(s, i)));
+    this.vertex = undefined;
+    return true;
   }
 
   /** Selecciona la viñeta siguiente o anterior en el orden de lectura (Tab). */
