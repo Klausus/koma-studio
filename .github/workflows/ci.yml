@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    name: Tipos, pruebas y compilación
+    # Solo Linux en GitHub por decisión del proyecto; macOS y Windows se prueban en local.
+    runs-on: ubuntu-latest
+    steps:
+      # El editor usa koma-js desde la carpeta de al lado (file:../koma-js) y el validador de
+      # referencia de su submódulo de la especificación: se descargan los dos, como en local.
+      - uses: actions/checkout@v4
+        with:
+          path: koma-studio
+      - uses: actions/checkout@v4
+        with:
+          repository: Klausus/koma-js
+          path: koma-js
+          submodules: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            koma-studio/package-lock.json
+            koma-js/package-lock.json
+      - name: Dependencias de koma-js
+        run: npm ci
+        working-directory: koma-js
+      - name: Dependencias del editor
+        run: npm ci
+        working-directory: koma-studio
+      - name: Tipos y accesibilidad (svelte-check)
+        run: npm run check
+        working-directory: koma-studio
+      - name: Pruebas
+        run: npm test
+        working-directory: koma-studio
+      - name: Compilación
+        run: npm run build
+        working-directory: koma-studio
