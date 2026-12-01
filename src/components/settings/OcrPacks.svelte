@@ -1,11 +1,10 @@
 <script lang="ts">
-  // Motor y modelos de OCR: estado, tamaño, instalar y quitar. Lo usan los ajustes y el diálogo de
-  // instalación del editor.
-  import { MODELS, RUNTIME, packSize, type OcrPack } from '../../lib/ocr/packs.ts';
+  // Motor y modelos (OCR y profundidad): estado, tamaño, instalar y quitar. Lo usan los ajustes.
+  import { DEPTH, MODELS, RUNTIME, packSize, type OcrPack } from '../../lib/ocr/packs.ts';
   import { installPacks, ocr, removePack } from '../../lib/ocr/install.svelte.ts';
   import { mb } from '../../lib/ocr/format.ts';
 
-  let { highlight = [] }: { highlight?: string[] } = $props();
+  let { highlight = [], items = [RUNTIME, ...MODELS], soon = true }: { highlight?: string[]; items?: OcrPack[]; soon?: boolean } = $props();
 
   async function install(p: OcrPack) {
     // Un modelo necesita el motor: se instalan juntos.
@@ -13,13 +12,13 @@
     await installPacks(list).catch(() => {});
   }
   async function remove(p: OcrPack) {
-    if (p.id === RUNTIME.id && MODELS.some((m) => ocr.installed[m.id]) && !confirm('Sin el motor, los idiomas instalados no funcionan. ¿Quitarlo?')) return;
+    if (p.id === RUNTIME.id && [...MODELS, DEPTH].some((m) => ocr.installed[m.id]) && !confirm('Sin el motor, los modelos instalados (idiomas y profundidad) no funcionan. ¿Quitarlo?')) return;
     await removePack(p);
   }
 </script>
 
 <ul class="packs">
-  {#each [RUNTIME, ...MODELS] as p (p.id)}
+  {#each items as p (p.id)}
     <li class:hl={highlight.includes(p.id)}>
       <div class="info">
         <strong>{p.label}</strong>
@@ -34,6 +33,7 @@
       {/if}
     </li>
   {/each}
+  {#if soon}
   <li class="soon">
     <div class="info">
       <strong>Manga japonés en vertical (manga-ocr)</strong>
@@ -41,6 +41,7 @@
     </div>
     <span class="small muted">Próximamente</span>
   </li>
+  {/if}
 </ul>
 {#if ocr.busy}
   <div class="progress" role="status">

@@ -24,8 +24,9 @@ Primera versión en desarrollo (Fase 3 de la [hoja de ruta](https://github.com/K
   - cada región con su tipo, su viñeta, su fondo y su color;
   - la transcripción del texto de las imágenes y las traducciones, con su procedencia;
   - vista previa del rotulado.
-- **Vista de lectura:** recorre el cómic viñeta a viñeta o página a página, también en webtoon, con la traducción que se elija pintada encima.
-- **Guardar:** el CBZ completo (koma.json, traducciones, ComicInfo.xml coherente e imágenes sin recomprimir) o solo los datos junto al CBZ original: el manifiesto externo `.koma.json` y las traducciones nuevas o cambiadas como paquetes `.koma.<id>.json`. Para abrirlos, se eligen junto con el CBZ.
+- **Vista de lectura:** recorre el cómic viñeta a viñeta o página a página, también en webtoon, con la traducción que se elija pintada encima y, si hay mapas de profundidad, con paralaje.
+- **Profundidad (paralaje):** calcula un mapa de profundidad por página (extensión `depth` de Koma), viñeta a viñeta. Al leer, el dibujo se mueve un poco con el ratón, el dedo, el giroscopio o en automático, y los bordes, las calles y los textos quedan quietos. Avisa si las viñetas o los textos cambian después de calcularlo.
+- **Guardar:** el CBZ completo (koma.json, traducciones, ComicInfo.xml coherente, imágenes sin recomprimir y `koma.pack` con los mapas de profundidad) o solo los datos junto al CBZ original: el manifiesto externo `.koma.json`, las traducciones nuevas o cambiadas como paquetes `.koma.<id>.json` y los mapas en `.koma.pack`. Para abrirlos, se eligen junto con el CBZ.
   - Se valida en vivo con el validador de referencia.
   - Se hace una copia local para recuperar el trabajo si se cierra la pestaña.
   - Deshacer y rehacer funcionan en todo.
@@ -40,6 +41,14 @@ Lee el texto de los bocadillos y lo escribe en la transcripción. Funciona en tu
 - **Herramienta anotada:** queda en la transcripción (`source.tool`).
 
 `npm run ocr:assets` prepara el motor y los modelos en `public/ocr/`: los modelos se descargan fijados por commit y se comprueba su huella SHA-256. Lo hacen solos `npm run dev` y `npm run build`.
+
+## Profundidad (paralaje)
+
+Calcula en tu equipo la profundidad de cada viñeta con [Depth Anything V2 Small](https://huggingface.co/depth-anything/Depth-Anything-V2-Small) (versión int8 de onnx-community, 27 MB, Apache-2.0), sobre el mismo motor que el OCR y en segundo plano, sin bloquear el editor.
+
+- **Se instala aparte,** como el OCR: al calcular la primera vez o desde Ajustes.
+- **Viñeta a viñeta:** cada viñeta se calcula y se normaliza por separado, sin contar los textos, y se compone un mapa gris de 768 px (unos 50–75 KB por página). Hoy tarda unos 6 s por página en la CPU; el cálculo con WebGPU queda pendiente.
+- **Al leer no hace falta ningún modelo:** la vista de lectura pinta la página y su mapa con WebGL2. Empieza desactivada si el sistema pide reducir el movimiento.
 
 ## Aplicación instalable (PWA)
 
@@ -78,4 +87,4 @@ Svelte 5, Vite y TypeScript. Sin dependencias de interfaz ni fuentes descargadas
 
 MIT o Apache-2.0, a tu elección.
 
-Para el OCR se distribuyen los modelos PP-OCRv5 de PaddlePaddle (Apache-2.0) y ONNX Runtime Web (MIT).
+Para el OCR se distribuyen los modelos PP-OCRv5 de PaddlePaddle (Apache-2.0) y ONNX Runtime Web (MIT); para la profundidad, Depth Anything V2 Small (Apache-2.0).

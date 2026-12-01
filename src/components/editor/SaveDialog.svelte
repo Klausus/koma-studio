@@ -1,11 +1,11 @@
 <script lang="ts">
-  import type { Manifest } from 'koma-js';
+  import type { Manifest, PackEntry } from 'koma-js';
   import type { Opened } from '../../lib/open.ts';
   import { canPickFolder, canWriteFiles, sidecarProblem, sidecarSet, suggestedName, type SaveKind } from '../../lib/save.ts';
   import type { Issue } from '../../lib/validate.ts';
 
-  let { opened, doc, extras, issues, initial = 'cbz', saving, error, onsave, onclose, onproblems }: {
-    opened: Opened; doc: Manifest; extras: { name: string; data: unknown }[]; issues: Issue[]; initial?: SaveKind;
+  let { opened, doc, extras, pack = [], issues, initial = 'cbz', saving, error, onsave, onclose, onproblems }: {
+    opened: Opened; doc: Manifest; extras: { name: string; data: unknown }[]; pack?: PackEntry[]; issues: Issue[]; initial?: SaveKind;
     saving?: { done: number; total: number }; error?: string;
     onsave: (kind: SaveKind) => void; onclose: () => void; onproblems: () => void;
   } = $props();
@@ -18,7 +18,7 @@
   const direct = canWriteFiles();
   const cbzName = $derived(opened.cbzEntries ? opened.fileName : suggestedName(opened, 'cbz'));
   /** Lo que se escribiría junto al CBZ: el manifiesto y los paquetes de traducción. */
-  const side = $derived(sidecarWhy ? undefined : sidecarSet(doc, extras, opened));
+  const side = $derived(sidecarWhy ? undefined : sidecarSet(doc, extras, opened, pack));
   const folder = canPickFolder();
 
   function onkeydown(e: KeyboardEvent) {

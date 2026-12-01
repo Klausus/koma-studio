@@ -1,12 +1,13 @@
-// Prepara en public/ocr/ lo que la aplicación ofrece instalar para el OCR: el motor de ONNX Runtime
-// (de node_modules) y los modelos PP-OCRv5 oficiales de PaddlePaddle (de Hugging Face, fijados por
-// commit y comprobados por su huella SHA-256), con su diccionario de caracteres en chars.json.
+// Prepara en public/ocr/ lo que la aplicación ofrece instalar para el OCR y la profundidad: el motor de
+// ONNX Runtime (de node_modules), los modelos PP-OCRv5 oficiales de PaddlePaddle con su diccionario de
+// caracteres en chars.json, y Depth Anything V2 Small. Los modelos vienen de Hugging Face, fijados por
+// commit y comprobados por su huella SHA-256.
 // Lo que ya está y coincide no se vuelve a descargar. public/ocr/ no se versiona.
 import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { MODELS, RUNTIME } from '../src/lib/ocr/packs.ts';
+import { DEPTH, MODELS, RUNTIME } from '../src/lib/ocr/packs.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const pub = (p: string) => join(root, 'public', p);
@@ -51,6 +52,19 @@ for (const m of MODELS) {
   if (!existsSync(chars)) {
     const dict = parseDict(await (await fetch(`${base}/inference.yml`)).text());
     writeFileSync(chars, JSON.stringify({ model: s.repo, revision: s.revision, chars: dict }));
+  }
+}
+// Profundidad (paralaje): un solo fichero ONNX.
+{
+  const s = DEPTH.source!;
+  const onnx = pub(DEPTH.files[0].path);
+  mkdirSync(dirname(onnx), { recursive: true });
+  if (!existsSync(onnx) || sha256(readFileSync(onnx)) !== s.sha256) {
+    process.stdout.write(`Profundidad: descargando ${DEPTH.label} (${(DEPTH.files[0].size / 1e6).toFixed(1)} MB)… `);
+    const bytes = new Uint8Array(await (await fetch(`https://huggingface.co/${s.repo}/resolve/${s.revision}/${s.file}`)).arrayBuffer());
+    if (sha256(bytes) !== s.sha256) throw new Error('depth: la huella del modelo no coincide');
+    writeFileSync(onnx, bytes);
+    console.log('ok');
   }
 }
 console.log('OCR: motor y modelos listos en public/ocr/');

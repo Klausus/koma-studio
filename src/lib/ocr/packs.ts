@@ -12,8 +12,8 @@ export interface OcrPack {
   /** Idiomas (subetiqueta principal de BCP 47) que reconoce. */
   langs: string[];
   files: OcrFile[];
-  /** Origen del modelo (para el script). */
-  source?: { repo: string; revision: string; sha256: string };
+  /** Origen del modelo (para el script). `file`: ruta dentro del repositorio, si no es la del OCR. */
+  source?: { repo: string; revision: string; sha256: string; file?: string };
 }
 
 export const ORT_VERSION = '1.31.1';
@@ -59,6 +59,23 @@ export const MODELS: OcrPack[] = [
     ...model('cyrillic', 8_048_799, 'PaddlePaddle/cyrillic_PP-OCRv5_mobile_rec_onnx', '2cef88145434beb8afa9dd82d77d799eb1ad7b29', '5371ee1ddaa7983cc62d0818d99e982b6804638c85e4f960d59a574094e172e5'),
   },
 ];
+
+/**
+ * Profundidad para el paralaje (extensión depth, spec §10.1): Depth Anything V2 Small (Apache-2.0),
+ * la versión cuantizada a int8 de onnx-community (da mapas prácticamente iguales a la completa, que
+ * pesa 99 MB). Usa el mismo motor que el OCR.
+ */
+export const DEPTH: OcrPack = {
+  id: 'depth',
+  label: 'Profundidad (paralaje)',
+  hint: 'Depth Anything V2 Small: calcula la profundidad de cada viñeta para el efecto de paralaje al leer.',
+  langs: [],
+  files: [{ path: 'ocr/depth/model.onnx', size: 27_258_801, type: 'application/octet-stream' }],
+  source: {
+    repo: 'onnx-community/depth-anything-v2-small', revision: '4472b7362082ad9968fee890ca0f1e5aca36b93d',
+    sha256: 'fcf51f1b230362b28690bb9d1809bf0431f29cad20534e3f589bd7285547f20d', file: 'onnx/model_quantized.onnx',
+  },
+};
 
 /** Modelo para un idioma (etiqueta BCP 47). */
 export function modelFor(lang: string | undefined): OcrPack | undefined {

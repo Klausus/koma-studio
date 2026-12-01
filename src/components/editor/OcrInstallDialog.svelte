@@ -1,12 +1,14 @@
 <script lang="ts">
-  // Lo que falta para leer el texto en un idioma (el motor y su modelo), con su tamaño: se instala y
-  // se sigue con lo que se estaba haciendo.
+  // Lo que falta para leer el texto en un idioma o para calcular la profundidad (el motor y su modelo),
+  // con su tamaño: se instala y se sigue con lo que se estaba haciendo.
   import { installPacks, ocr } from '../../lib/ocr/install.svelte.ts';
   import { packSize, type OcrPack } from '../../lib/ocr/packs.ts';
   import { mb } from '../../lib/ocr/format.ts';
   import { langName } from '../../lib/labels.ts';
 
-  let { packs, lang, onclose, ondone }: { packs: OcrPack[]; lang: string; onclose: () => void; ondone: () => void } = $props();
+  let { packs, lang, title, intro = 'Para reconocer el texto hace falta instalar, una sola vez:', action = 'Instalar y leer', onclose, ondone }: {
+    packs: OcrPack[]; lang?: string; title?: string; intro?: string; action?: string; onclose: () => void; ondone: () => void;
+  } = $props();
   const total = $derived(packs.reduce((n, p) => n + packSize(p), 0));
   async function go() {
     try { await installPacks(packs); ondone(); } catch { /* el error se ve en el diálogo */ }
@@ -21,8 +23,8 @@
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 <div class="bg" onclick={() => { if (!ocr.busy) onclose(); }}>
   <div class="dialog card appear" role="dialog" aria-modal="true" aria-labelledby="ocri-title" tabindex="-1" onclick={(e) => e.stopPropagation()}>
-    <h2 id="ocri-title">Leer el texto en {langName(lang).toLowerCase()}</h2>
-    <p class="small muted">Para reconocer el texto hace falta instalar, una sola vez:</p>
+    <h2 id="ocri-title">{title ?? `Leer el texto en ${langName(lang ?? '').toLowerCase()}`}</h2>
+    <p class="small muted">{intro}</p>
     <ul>
       {#each packs as p (p.id)}<li><span>{p.label}</span><span class="muted">{mb(packSize(p))}</span></li>{/each}
     </ul>
@@ -36,7 +38,7 @@
       {#if ocr.error}<p class="small err" role="alert">{ocr.error}</p>{/if}
       <footer>
         <button class="btn ghost" onclick={onclose}>Ahora no</button>
-        <button class="btn primary" onclick={go}>Instalar y leer</button>
+        <button class="btn primary" onclick={go}>{action}</button>
       </footer>
     {/if}
   </div>

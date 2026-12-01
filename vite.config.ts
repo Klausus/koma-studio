@@ -59,5 +59,7 @@ export default defineConfig({
   },
   optimizeDeps: { include: ['ajv/dist/2020.js', 'ajv-formats', 'image-size'], exclude: ['koma-js'] },
   server: { fs: { allow: ['..'] } },
+  // El worker de la profundidad carga ONNX Runtime con import(): necesita módulos ES.
+  worker: { format: 'es' },
   build: { target: 'es2023', sourcemap: true, chunkSizeWarningLimit: 800 },
 });

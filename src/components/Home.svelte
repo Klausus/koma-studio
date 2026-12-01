@@ -65,7 +65,7 @@
     </div>
     <p class="formats small muted">CBZ · EPUB · PDF · ACBF · Divina · Mokuro · PanelReader · carpetas de imágenes</p>
     <p class="formats small muted">¿Tienes sus datos Koma aparte (<code>.koma.json</code>)? Elígelos junto con el CBZ.</p>
-    <input bind:this={fileInput} type="file" multiple accept=".cbz,.zip,.epub,.kepub,.pdf,.acbf,.divina,.mokuro,.json,.cbr,.rar" onchange={pickedFiles} hidden />
+    <input bind:this={fileInput} type="file" multiple accept=".cbz,.zip,.epub,.kepub,.pdf,.acbf,.divina,.mokuro,.json,.pack,.cbr,.rar" onchange={pickedFiles} hidden />
     <input bind:this={folderInput} type="file" webkitdirectory onchange={pickedFolder} hidden />
   </section>
 

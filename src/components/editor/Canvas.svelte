@@ -21,6 +21,16 @@
 
   $effect(() => { void ed.current; untrack(() => { fitPage(); poly = []; }); });
 
+  // Mapa de profundidad sobre la página (casilla «Ver el mapa»).
+  let depthUrl = $state<string>();
+  $effect(() => {
+    const png = ed.showDepth ? ed.depthOf() : undefined;
+    if (!png) { depthUrl = undefined; return; }
+    const url = URL.createObjectURL(new Blob([png as BlobPart], { type: 'image/png' }));
+    depthUrl = url;
+    return () => URL.revokeObjectURL(url);
+  });
+
   export function zoomBy(f: number, at?: { x: number; y: number }) {
     const z = Math.min(8, Math.max(0.25, zoom * f));
     const ax = at?.x ?? cw / 2, ay = at?.y ?? ch / 2;
@@ -210,6 +220,7 @@
 >
   <div class="sheet" style:left="{left}px" style:top="{top}px" style:width="{sw}px" style:height="{sh}px">
     <PageImage {file} alt="Página {ed.current + 1}" />
+    {#if depthUrl}<img class="depth" src={depthUrl} alt="" aria-hidden="true" draggable="false" />{/if}
     {#if paint}
       <div class="paint" aria-hidden="true">
         {#each ed.texts as t (t.id)}
@@ -302,6 +313,7 @@
   .viewport { position: relative; width: 100%; height: 100%; overflow: hidden; touch-action: none; user-select: none; background: var(--surface-2); }
   .sheet { position: absolute; box-shadow: var(--shadow-lg); background: var(--surface); }
   .sheet :global(img) { position: absolute; inset: 0; }
+  .depth { width: 100%; height: 100%; opacity: 0.85; pointer-events: none; }
   svg { position: absolute; inset: 0; overflow: visible; }
   .panel rect, .panel ellipse, .panel polygon { fill: color-mix(in srgb, var(--accent) 10%, transparent); stroke: var(--accent); stroke-width: 2.5; vector-effect: non-scaling-stroke; transition: fill var(--t); }
   .panel.hover rect, .panel.hover ellipse, .panel.hover polygon { fill: color-mix(in srgb, var(--accent) 20%, transparent); }

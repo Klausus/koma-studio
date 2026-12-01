@@ -3,7 +3,7 @@
 // ficheros se leen bajo demanda con la API de ficheros del navegador, nunca se suben a ningún sitio.
 import {
   blobSource, findDivinaManifest, importAcbf, importDivina, importEpub, importImages, importMokuro, importPanelReader, importPdf,
-  isEpub, isMokuro, isPanelReaderJson, parseComicInfo, ZipReader,
+  bytesSource, isEpub, isMokuro, isPanelReaderJson, parseComicInfo, ZipReader,
   type ComicInfo, type ImportResult, type InputFile, type Manifest, type TranslationFile,
 } from 'koma-js';
 
@@ -29,6 +29,11 @@ export interface Opened {
   cbzTranslations?: Record<string, unknown>;
   warnings: string[];
   comicInfo?: ComicInfo;
+  /**
+   * Recursos de `koma.pack` (spec §2.5), los del externo `<nombre>.koma.pack` por encima de los del
+   * interno: mapas de profundidad y lo que haya de otras extensiones. El editor los modifica aquí mismo.
+   */
+  pack: Record<string, Uint8Array>;
 }
 
 export class OpenError extends Error {}
@@ -80,14 +85,31 @@ async function importFiles(files: InputFile[], extras: InputFile[], fileName: st
   return { result, origin: files.some((f) => f.name.toLowerCase() === 'comicinfo.xml') ? 'comicinfo' : 'images' };
 }
 
-async function finish(name: string, fileName: string, files: InputFile[], result: ImportResult, origin: Origin, cbzEntries?: string[], cbzTranslations?: Record<string, unknown>): Promise<Opened> {
+/** Lee todos los recursos de un `koma.pack` (son pocos y pequeños: mapas de unos 50 KB). */
+async function readPack(f: InputFile, pack: Record<string, Uint8Array>, warnings: string[]) {
+  try {
+    const zip = await ZipReader.open(bytesSource(await f.read()));
+    for (const n of zip.names()) if (!n.endsWith('/')) pack[n] = await zip.read(n);
+  } catch (e) {
+    warnings.push(`«${f.name}» no se puede leer (${(e as Error).message}): se ignora.`);
+  }
+}
+
+async function finish(name: string, fileName: string, files: InputFile[], result: ImportResult, origin: Origin, cbzEntries?: string[], cbzTranslations?: Record<string, unknown>, sidecarPack?: InputFile): Promise<Opened> {
+  const pack: Record<string, Uint8Array> = {};
+  const inner = origin === 'koma' ? files.find((f) => f.name === 'koma.pack') : undefined;
+  if (inner) await readPack(inner, pack, result.warnings);
+  if (sidecarPack) {
+    await readPack(sidecarPack, pack, result.warnings);
+    result.warnings.push(`Recursos externos: ${sidecarPack.name}.`);
+  }
   const ciFile = files.find((f) => f.name.toLowerCase() === 'comicinfo.xml');
   const comicInfo = ciFile ? parseComicInfo(new TextDecoder().decode(await ciFile.read())) : undefined;
   const translations = (result.extra ?? []).map((e) => e.data as TranslationFile).filter((d) => d && typeof d === 'object' && 'texts' in d);
   return { name, fileName, origin, isKoma: origin === 'koma', manifest: result.manifest, files: result.files, translations, extra: result.extra ?? [], cbzEntries,
     // De un CBZ Koma, sus traducciones son las de dentro (salvo que se diga otra cosa).
     cbzTranslations: cbzTranslations ?? (cbzEntries && origin === 'koma' ? Object.fromEntries((result.extra ?? []).map((e) => [e.name, e.data])) : undefined),
-    warnings: result.warnings, comicInfo };
+    warnings: result.warnings, comicInfo, pack };
 }
 
 /** Abre un archivo suelto (y, opcionalmente, sus compañeros: el .mokuro o el JSON de PanelReader). */
@@ -109,14 +131,16 @@ export async function openFile(file: File, companions: File[] = []): Promise<Ope
     const files = await zipFiles(file);
     const extras = companions.map((c) => fromFile(c.name, c));
     // Datos externos junto al CBZ (spec §2.3): el manifiesto <nombre>.koma.json tiene prioridad.
+    let sidePack: InputFile | undefined;
     if (/\.(cbz|zip)$/.test(lower)) {
       const s = stem(name);
+      sidePack = extras.find((e) => e.name === `${s}.koma.pack`) ?? (extras.filter((e) => /\.koma\.pack$/i.test(e.name)).length === 1 ? extras.find((e) => /\.koma\.pack$/i.test(e.name)) : undefined);
       const side = extras.find((e) => e.name === `${s}.koma.json`) ?? (extras.filter((e) => /\.koma\.json$/i.test(e.name)).length === 1 ? extras.find((e) => /\.koma\.json$/i.test(e.name)) : undefined);
-      if (side) return openSidecar(name, files, side, extras.filter((e) => e !== side && /\.koma\.[^/]+\.json$/i.test(e.name)));
+      if (side) return openSidecar(name, files, side, extras.filter((e) => e !== side && /\.koma\.[^/]+\.json$/i.test(e.name)), sidePack);
     }
     const { result, origin } = await importFiles(files, extras, name);
     const cbz = /\.(cbz|zip)$/.test(lower) ? files.map((f) => f.name) : undefined;
-    return finish(stem(name.replace(/\.kepub\.epub$/i, '.epub')), name, files, result, origin, cbz);
+    return finish(stem(name.replace(/\.kepub\.epub$/i, '.epub')), name, files, result, origin, cbz, undefined, origin === 'koma' ? sidePack : undefined);
   }
   throw new OpenError(`No sé abrir «${name}». Prueba con un CBZ, un EPUB, un PDF o una carpeta de imágenes.`);
 }
@@ -126,7 +150,7 @@ export async function openFile(file: File, companions: File[] = []): Promise<Ope
  * traducciones internas se leen del CBZ; un paquete externo con el mismo id la sustituye, y uno con un
  * id nuevo se añade como una traducción más (al guardar el CBZ completo, quedará dentro).
  */
-async function openSidecar(name: string, files: InputFile[], side: InputFile, packages: InputFile[]): Promise<Opened> {
+async function openSidecar(name: string, files: InputFile[], side: InputFile, packages: InputFile[], sidePack?: InputFile): Promise<Opened> {
   const manifest = await json(side) as Manifest;
   const warnings: string[] = [`Datos externos: ${side.name}${packages.length ? ` y ${packages.length} traducción${packages.length === 1 ? '' : 'es'} aparte` : ''}.`];
   const byName = new Map(files.map((f) => [f.name, f]));
@@ -160,7 +184,7 @@ async function openSidecar(name: string, files: InputFile[], side: InputFile, pa
     if (i >= 0) extra[i] = { name: ref.href, data }; else extra.push({ name: ref.href, data });
   }
   const rest = files.filter((f) => f.name !== 'koma.json' && !(f.name in internal));
-  return finish(stem(name), name, files, { manifest, files: rest, warnings, extra }, 'koma', files.map((f) => f.name), internal);
+  return finish(stem(name), name, files, { manifest, files: rest, warnings, extra }, 'koma', files.map((f) => f.name), internal, sidePack);
 }
 
 /** Abre una carpeta: lista de ficheros con su ruta relativa ("Tomo 1/001.png"). */
@@ -204,7 +228,7 @@ export async function readDrop(items: DataTransferItemList): Promise<{ files: Fi
 
 /** Decide qué abrir de un conjunto de archivos y carpetas (arrastrados o elegidos). */
 export async function openAny(files: File[], folders: { name: string; entries: { path: string; file: File }[] }[]): Promise<Opened> {
-  const isCompanion = (f: File) => /\.(mokuro|json)$/i.test(f.name);
+  const isCompanion = (f: File) => /\.(mokuro|json|pack)$/i.test(f.name);
   const main = files.filter((f) => !isCompanion(f));
   const companions = files.filter(isCompanion);
   if (folders.length === 1 && !main.length) return openFolder(folders[0].name, folders[0].entries, companions);

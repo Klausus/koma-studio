@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import OcrPacks from './OcrPacks.svelte';
+  import { DEPTH } from '../../lib/ocr/packs.ts';
   import { install, pwa } from '../../lib/pwa.svelte.ts';
   import { ocr, refreshOcr } from '../../lib/ocr/install.svelte.ts';
   import { mb } from '../../lib/ocr/format.ts';
@@ -35,12 +36,18 @@
     </section>
 
     <section>
+      <h3>Profundidad (paralaje)</h3>
+      <p class="small muted">Calcula la profundidad de cada viñeta para que, al leer, el dibujo se mueva un poco al inclinar el móvil o mover el ratón, mientras los textos quedan quietos. Usa el mismo motor que el OCR y <b>Depth Anything V2 Small</b>. Solo hace falta para calcular: para leer con el efecto no se necesita nada.</p>
+      <OcrPacks items={[DEPTH]} soon={false} />
+    </section>
+
+    <section>
       <h3>Aplicación</h3>
       <div class="row">
         <span class="small">{pwa.standalone ? 'Koma Studio está instalado como aplicación.' : pwa.installable ? 'Puedes instalar Koma Studio como aplicación: ventana propia, sin conexión y abrir los CBZ con doble clic.' : 'Para instalar Koma Studio como aplicación, usa Chrome o Edge (menú «Instalar»).'}</span>
         {#if pwa.installable}<button class="btn small primary" onclick={install}>Instalar</button>{/if}
       </div>
-      {#if used !== undefined}<p class="small muted">Espacio usado en este navegador (aplicación, OCR y copias locales): {mb(used)}.</p>{/if}
+      {#if used !== undefined}<p class="small muted">Espacio usado en este navegador (aplicación, modelos y copias locales): {mb(used)}.</p>{/if}
     </section>
   </div>
 </div>

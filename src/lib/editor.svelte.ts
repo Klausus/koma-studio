@@ -3,7 +3,7 @@
 // Cada cambio guarda cómo estaba la página antes (viñetas, regiones de texto y lo que dicen en cada
 // traducción), así deshacer es inmediato y vuelve a la página donde se hizo.
 import { convertShape, insertOnEdge, longestEdge, removeVertex, translate, center, contains, area, bbox, type ShapeType } from './geometry.ts';
-import { canonicalLang, orderPanels, type DetectedBubble, type Manifest, type Page, type Panel, type Shape, type TextRegion, type TranslationFile, type TranslationRef } from 'koma-js';
+import { canonicalLang, orderPanels, type DetectedBubble, type PackEntry, type Manifest, type Page, type Panel, type Shape, type TextRegion, type TranslationFile, type TranslationRef } from 'koma-js';
 
 export type Tool = 'select' | 'rect' | 'ellipse' | 'polygon';
 export type Layer = 'panels' | 'texts';
@@ -23,6 +23,15 @@ interface Step {
 }
 
 const clone = <T>(v: T): T => structuredClone($state.snapshot(v)) as T;
+
+/** Con qué viñetas y textos se calculó un mapa de profundidad: si cambian, el mapa está desactualizado. */
+const shapesKey = (pg: Page) => JSON.stringify($state.snapshot([(pg.panels ?? []).map((p) => p.shape), (pg.texts ?? []).map((t) => t.shape)]));
+/** Huella corta (FNV-1a) para el nombre del mapa: cambia si cambia el contenido. */
+function hash8(b: Uint8Array): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < b.length; i++) h = Math.imul(h ^ b[i], 0x01000193);
+  return (h >>> 0).toString(16).padStart(8, '0');
+}
 const KIND_LABEL: Record<string, string> = { speech: 'bocadillo', thought: 'pensamiento', shout: 'grito', whisper: 'susurro', caption: 'cartela', narration: 'narración', sfx: 'onomatopeya', sign: 'cartel', other: 'texto' };
 
 /**
@@ -81,14 +90,32 @@ export class EditorState {
   focusText = $state<string>();
   /** Textos leídos por el OCR con poca seguridad: se marcan para revisarlos (no se guarda). */
   review = $state<Record<string, boolean>>({});
+  /**
+   * Recursos de `koma.pack` (spec §2.5): los mapas de profundidad y lo que trajera de otras
+   * extensiones. Es el mismo objeto que el del cómic abierto, para que sobreviva al volver al asistente.
+   */
+  readonly pack: Record<string, Uint8Array>;
+  /** Sube al cambiar un mapa de profundidad (para repintar y para la copia local). */
+  depthTick = $state(0);
+  /** Ver el mapa de profundidad sobre la página. */
+  showDepth = $state(false);
+  /** Viñetas y textos con que se calculó cada mapa, por id de página. */
+  private depthKeys: Record<string, string> = {};
   private undoStack: Step[] = $state([]);
   private redoStack: Step[] = $state([]);
   private pending?: { label: string; before: Map<number, PageState>; global?: GlobalState; merge?: string };
 
-  constructor(manifest: Manifest, extra: { name: string; data: unknown }[] = []) {
+  constructor(manifest: Manifest, extra: { name: string; data: unknown }[] = [], pack: Record<string, Uint8Array> = {}) {
     const { doc, files } = loadDocument(manifest, extra);
     this.doc = doc;
     this.files = files;
+    this.pack = pack;
+    // Los mapas que ya traía el cómic se dan por buenos con las viñetas que tiene.
+    for (const pg of this.doc.pages) {
+      if (pg.depth && !pack[pg.depth]) delete pg.depth;
+      if (pg.depth) this.depthKeys[pg.id] = shapesKey(pg);
+    }
+    this.syncDepthExtension();
     const refs = this.doc.translations ?? [];
     this.active = (refs.find((t) => t.lettering === 'text') ?? refs[0])?.id;
   }
@@ -107,6 +134,66 @@ export class EditorState {
   /** Lo que se guarda junto a koma.json: un fichero por traducción que lo tenga. */
   extras(): { name: string; data: TranslationFile }[] {
     return clone(extrasOf(this.doc, this.files));
+  }
+
+  // --- Profundidad (extensión depth, spec §10.1) ---------------------------------------------------
+  // Los mapas no entran en el historial (son resultados de un cálculo, y pesan): deshacer un cambio de
+  // viñetas no los toca, pero el mapa queda marcado como desactualizado.
+
+  /** PNG del mapa de profundidad de una página. */
+  depthOf(i = this.current): Uint8Array | undefined {
+    void this.depthTick;
+    const path = this.doc.pages[i]?.depth;
+    return path ? this.pack[path] : undefined;
+  }
+  /** Si la página tiene mapa y si sigue valiendo para sus viñetas y textos actuales. */
+  depthState(i = this.current): 'none' | 'ok' | 'stale' {
+    void this.depthTick;
+    const pg = this.doc.pages[i];
+    if (!pg?.depth) return 'none';
+    return this.depthKeys[pg.id] === shapesKey(pg) ? 'ok' : 'stale';
+  }
+  /** Páginas con mapa. */
+  get depthCount() { void this.depthTick; return this.doc.pages.filter((p) => p.depth).length; }
+  setDepth(i: number, png: Uint8Array, key = shapesKey(this.doc.pages[i])) {
+    const pg = this.doc.pages[i];
+    const safe = pg.id.replace(/[^\p{L}\p{N}._-]+/gu, '-');
+    const name = `depth/${safe}-${hash8(png)}.png`;
+    this.forget(pg.depth, pg);
+    this.pack[name] = png;
+    pg.depth = name;
+    this.depthKeys[pg.id] = key;
+    this.syncDepthExtension();
+    this.depthTick++;
+    this.version++;
+  }
+  clearDepth(i: number) {
+    const pg = this.doc.pages[i];
+    if (!pg?.depth) return;
+    this.forget(pg.depth, pg);
+    delete pg.depth;
+    delete this.depthKeys[pg.id];
+    this.syncDepthExtension();
+    this.depthTick++;
+    this.version++;
+  }
+  /** Viñetas y textos actuales de una página (para calcular su mapa y saber luego si sigue al día). */
+  depthKey(i: number) { return shapesKey(this.doc.pages[i]); }
+  /** Lo que va en `koma.pack` al guardar: los mapas en uso y los recursos de otras extensiones. */
+  packEntries(): PackEntry[] {
+    const used = new Set(this.doc.pages.map((p) => p.depth).filter(Boolean));
+    return Object.entries(this.pack).filter(([name]) => used.has(name) || !name.startsWith('depth/')).map(([name, data]) => ({ name, data }));
+  }
+  private forget(path: string | undefined, owner: Page) {
+    if (path?.startsWith('depth/') && !this.doc.pages.some((p) => p !== owner && p.depth === path)) delete this.pack[path];
+  }
+  /** `extensions` declara depth solo si alguna página tiene mapa (S25). */
+  private syncDepthExtension() {
+    const has = this.doc.pages.some((p) => p.depth);
+    const list = this.doc.extensions ?? [];
+    if (has === list.includes('depth')) return;
+    const next = has ? [...list, 'depth'] : list.filter((e) => e !== 'depth');
+    if (next.length) this.doc.extensions = next; else delete this.doc.extensions;
   }
 
   goTo(i: number) {

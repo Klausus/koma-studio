@@ -1,7 +1,7 @@
 // Instalación de los paquetes de OCR: se descargan de la propia aplicación (public/ocr/) a una caché
 // del navegador, con progreso, y desde entonces funcionan sin conexión (el service worker los sirve
 // de ahí). Quitar un paquete borra sus ficheros de esa caché.
-import { MODELS, RUNTIME, modelFor, packSize, type OcrPack } from './packs.ts';
+import { DEPTH, MODELS, RUNTIME, modelFor, packSize, type OcrPack } from './packs.ts';
 
 const CACHE = 'koma-ocr';
 const url = (path: string) => new URL(path, document.baseURI).href;
@@ -20,7 +20,7 @@ export async function refreshOcr() {
   if (!('caches' in window)) { ocr.checked = true; return; }
   const cache = await caches.open(CACHE);
   const installed: Record<string, boolean> = {};
-  for (const p of [RUNTIME, ...MODELS]) {
+  for (const p of [RUNTIME, ...MODELS, DEPTH]) {
     installed[p.id] = (await Promise.all(p.files.map((f) => cache.match(url(f.path))))).every(Boolean);
   }
   ocr.installed = installed;
@@ -31,6 +31,11 @@ export async function refreshOcr() {
 export function missingFor(lang: string | undefined): OcrPack[] {
   const m = modelFor(lang);
   return [RUNTIME, ...(m ? [m] : [])].filter((p) => !ocr.installed[p.id]);
+}
+
+/** Lo que falta para calcular la profundidad: el motor y el modelo. */
+export function missingDepth(): OcrPack[] {
+  return [RUNTIME, DEPTH].filter((p) => !ocr.installed[p.id]);
 }
 
 /** Descarga e instala paquetes, con progreso en bytes. */

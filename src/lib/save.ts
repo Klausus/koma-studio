@@ -1,9 +1,10 @@
-// Guardar: el cómic completo (CBZ con koma.json, ComicInfo.xml coherente y las imágenes sin
-// recomprimir) o solo los datos junto al CBZ original (spec §2.3): el manifiesto externo
-// <nombre>.koma.json y, para las traducciones que no están dentro del CBZ tal cual, paquetes de
-// traducción externos <nombre>.koma.<id>.json. Donde el navegador lo permite (Chrome, Edge) se escribe
+// Guardar: el cómic completo (CBZ con koma.json, ComicInfo.xml coherente, las imágenes sin
+// recomprimir y koma.pack con los mapas de profundidad) o solo los datos junto al CBZ original
+// (spec §2.3): el manifiesto externo <nombre>.koma.json, paquetes de traducción externos
+// <nombre>.koma.<id>.json para las traducciones que no están dentro del CBZ tal cual, y los recursos
+// de las extensiones en <nombre>.koma.pack (§2.5). Donde el navegador lo permite (Chrome, Edge) se escribe
 // directamente en el disco, en streaming; en los demás, se descarga.
-import { blobSource, writeCbz, ZipReader, type InputFile, type Manifest, type TranslationFile } from 'koma-js';
+import { blobSource, buildPack, writeCbz, ZipReader, type InputFile, type Manifest, type PackEntry, type TranslationFile } from 'koma-js';
 import type { Opened } from './open.ts';
 
 export type SaveKind = 'cbz' | 'sidecar';
@@ -32,15 +33,15 @@ export function sidecarProblem(o: Opened, doc: Manifest): string | undefined {
   return undefined;
 }
 
-/** Lo que se escribe junto al CBZ: el manifiesto externo y los paquetes de traducción. */
-export interface SidecarSet { base: string; files: { name: string; data: unknown; kind: 'manifest' | 'translation' }[] }
+/** Lo que se escribe junto al CBZ: el manifiesto externo, los paquetes de traducción y el pack. */
+export interface SidecarSet { base: string; files: { name: string; data: unknown; kind: 'manifest' | 'translation' | 'pack' }[] }
 
 /**
  * Reparte las traducciones (spec §2.3). Las que están dentro del CBZ y no han cambiado se siguen
  * leyendo de él. Las cambiadas van además como paquete externo, que sustituye a la interna. Las nuevas
  * van solo como paquete: el manifiesto externo no puede apuntar a un fichero que no está en el CBZ (S5).
  */
-export function sidecarSet(doc: Manifest, extras: { name: string; data: unknown }[], o: Opened): SidecarSet {
+export function sidecarSet(doc: Manifest, extras: { name: string; data: unknown }[], o: Opened, pack: PackEntry[] = []): SidecarSet {
   const base = baseName(o);
   const inCbz = new Set(o.cbzEntries ?? []);
   const byName = new Map(extras.map((e) => [e.name, e.data as TranslationFile]));
@@ -75,7 +76,10 @@ export function sidecarSet(doc: Manifest, extras: { name: string; data: unknown 
     return [];
   });
   if (!manifest.translations.length) delete manifest.translations;
-  return { base, files: [{ name: `${base}.koma.json`, data: manifest, kind: 'manifest' }, ...packages] };
+  // Los recursos de las extensiones (mapas de profundidad) van en <nombre>.koma.pack: el lector los
+  // busca ahí antes que en el koma.pack del CBZ (spec §2.5).
+  const extensions: SidecarSet['files'] = pack.length ? [{ name: `${base}.koma.pack`, data: pack, kind: 'pack' }] : [];
+  return { base, files: [{ name: `${base}.koma.json`, data: manifest, kind: 'manifest' }, ...packages, ...extensions] };
 }
 
 export const canPickFolder = () => typeof (window as any).showDirectoryPicker === 'function';
@@ -98,11 +102,13 @@ export async function hasFile(dir: FileSystemDirectoryHandle, name: string) {
 export async function saveSidecarSet(set: SidecarSet, target: Target) {
   const json = (v: unknown) => new TextEncoder().encode(JSON.stringify(v, null, 2) + '\n');
   for (const f of set.files) {
+    const bytes = f.kind === 'pack' ? await buildPack(f.data as PackEntry[]) : json(f.data);
+    const type = f.kind === 'pack' ? 'application/zip' : 'application/json';
     if (target.kind === 'dir') {
       const h = await target.handle.getFileHandle(f.name, { create: true });
-      await write({ kind: 'file', handle: h, name: f.name }, 'application/json', async (sink) => { await sink(json(f.data)); });
+      await write({ kind: 'file', handle: h, name: f.name }, type, async (sink) => { await sink(bytes); });
     } else {
-      download(f.name, [json(f.data) as BlobPart], 'application/json');
+      download(f.name, [bytes as BlobPart], type);
       // Varias descargas seguidas: un respiro entre una y otra para que el navegador no las junte.
       await new Promise((r) => setTimeout(r, 250));
     }
@@ -156,14 +162,15 @@ async function write(target: Target, type: string, produce: (sink: (c: Uint8Arra
   }
 }
 
-export async function saveCbz(doc: Manifest, extras: { name: string; data: unknown }[], o: Opened, target: Target, onProgress?: (done: number, total: number) => void) {
+export async function saveCbz(doc: Manifest, extras: { name: string; data: unknown }[], o: Opened, target: Target, onProgress?: (done: number, total: number) => void, pack: PackEntry[] = []) {
   // Los ficheros de traducción que había y ya no están (se quitó la traducción) no se copian.
   const old = new Set(o.extra.map((e) => e.name));
   const source = o.files.filter((f) => !old.has(f.name));
   let done = 0;
   const total = source.length;
   const files: InputFile[] = source.map((f) => ({ ...f, read: async () => { const b = await f.read(); onProgress?.(++done, total); return b; } }));
-  await write(target, 'application/vnd.comicbook+zip', (sink) => writeCbz(doc, files, sink, extras));
+  // koma.pack se escribe entero de nuevo (o se quita si no hay nada): el del original ya está en `pack`.
+  await write(target, 'application/vnd.comicbook+zip', (sink) => writeCbz(doc, files, sink, extras, { pack }));
   o.extra = extras;
   if (target.kind === 'file') await repoint(o, target.handle);
 }

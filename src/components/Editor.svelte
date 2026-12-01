@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { onDestroy, untrack } from 'svelte';
   import type { DetectedBubble, Manifest, Panel, TextRegion } from 'koma-js';
   import type { Opened } from '../lib/open.ts';
   import { EditorState, fingerprint } from '../lib/editor.svelte.ts';
@@ -12,7 +12,9 @@
   import TextList from './editor/TextList.svelte';
   import LangsDialog from './editor/LangsDialog.svelte';
   import OcrInstallDialog from './editor/OcrInstallDialog.svelte';
-  import { missingFor, ocr, refreshOcr } from '../lib/ocr/install.svelte.ts';
+  import { missingDepth, missingFor, ocr, refreshOcr } from '../lib/ocr/install.svelte.ts';
+  import { estimatePage, stop as stopDepth } from '../lib/depth/engine.ts';
+  import DepthPanel from './editor/DepthPanel.svelte';
   import { modelFor, type OcrPack } from '../lib/ocr/packs.ts';
   import { loadPage, recognize, toolName } from '../lib/ocr/engine.ts';
   import Problems from './editor/Problems.svelte';
@@ -21,7 +23,7 @@
   import type { Session } from '../lib/session.svelte.ts';
   import { ValidationContext, type Issue } from '../lib/validate.ts';
   import { canPickFolder, hasFile, pickFolder, pickTarget, saveCbz, saveSidecarSet, sidecarSet, suggestedName, type SaveKind, type Target } from '../lib/save.ts';
-  import { dropRecovery, saveRecovery } from '../lib/recovery.ts';
+  import { dropRecovery, saveRecovery, savePackRecovery } from '../lib/recovery.ts';
 
   let { opened, manifest, extra, session, onwizard, onclose, onsettings }: {
     opened: Opened; manifest: Manifest; extra: { name: string; data: unknown }[]; session: Session;
@@ -30,7 +32,7 @@
 
   // El editor trabaja sobre su propia copia; al volver al asistente se la devuelve a la app.
   // svelte-ignore state_referenced_locally
-  const ed = new EditorState(manifest, extra);
+  const ed = new EditorState(manifest, extra, opened.pack);
   const pages = $derived(ed.doc.pages);
   const md = $derived(ed.doc.metadata ?? {});
   const scrolled = $derived(md.layout === 'scrolled');
@@ -66,7 +68,7 @@
   });
   $effect(() => {
     void ed.version; void headsTick;
-    const t = setTimeout(() => { issues = vctx.check(snapshot(), ed.extras()); }, 250);
+    const t = setTimeout(() => { issues = vctx.check(snapshot(), ed.extras(), ed.packEntries()); }, 250);
     return () => clearTimeout(t);
   });
 
@@ -81,6 +83,14 @@
       if (!dirty) { session.backupAt = undefined; await dropRecovery(session.key); return; }
       if (await saveRecovery({ key: session.key, name: opened.name, savedAt: Date.now(), manifest: doc, extra: extras })) session.backupAt = Date.now();
     }, 600);
+    return () => clearTimeout(t);
+  });
+  // Los mapas de profundidad van aparte en la copia local, y solo cuando cambian (pesan más).
+  let packSaved = 0;
+  $effect(() => {
+    const tick = ed.depthTick;
+    if (tick === packSaved) return;
+    const t = setTimeout(async () => { if (await savePackRecovery(session.key, opened.pack)) packSaved = tick; }, 1500);
     return () => clearTimeout(t);
   });
   $effect(() => {
@@ -99,7 +109,7 @@
   /** Ctrl+S: si ya se guardó en un fichero y no hay errores, vuelve a guardar ahí sin preguntar. */
   function quickSave() {
     if (saving) return;
-    const issuesNow = vctx.check(snapshot(), ed.extras());
+    const issuesNow = vctx.check(snapshot(), ed.extras(), ed.packEntries());
     issues = issuesNow;
     const known = session.target?.kind === 'file' || session.target?.kind === 'dir';
     if (known && !issuesNow.some((i) => i.level === 'error')) save(session.kind, true);
@@ -116,10 +126,10 @@
         target = again && session.target?.kind === 'file' ? session.target : await pickTarget(suggestedName(opened, 'cbz'), 'cbz');
         if (!target) return;
         saving = { done: 0, total: opened.files.length };
-        await saveCbz(doc, extras, opened, target, (done, total) => { saving = { done, total }; });
+        await saveCbz(doc, extras, opened, target, (done, total) => { saving = { done, total }; }, ed.packEntries());
       } else {
         // Los datos van junto al CBZ: se elige su carpeta y se comprueba que el CBZ está ahí.
-        const set = sidecarSet(doc, extras, opened);
+        const set = sidecarSet(doc, extras, opened, ed.packEntries());
         if (again && session.target?.kind === 'dir') target = session.target;
         else if (canPickFolder()) {
           const dir = await pickFolder();
@@ -216,7 +226,44 @@
   // --- OCR: leer el texto de las regiones ---------------------------------------------------------
   let langsPreset = $state<'image'>();
   function openLangs(preset?: 'image') { langsPreset = preset; langsOpen = true; }
-  let ocrInstall = $state<{ packs: OcrPack[]; lang: string; then: () => void }>();
+  let ocrInstall = $state<{ packs: OcrPack[]; lang?: string; then: () => void; depth?: boolean }>();
+
+  // --- Profundidad (extensión depth, spec §10.1) ------------------------------------------------------
+  /**
+   * Calcula el mapa de profundidad de esta página o de todas las que no lo tienen o lo tienen
+   * desactualizado. Si falta el motor o el modelo, se ofrece instalarlo y se sigue.
+   */
+  async function computeDepth(scope: 'page' | 'all') {
+    if (job) return;
+    if (!ocr.checked) await refreshOcr();
+    const missing = missingDepth();
+    if (missing.length) { ocrInstall = { packs: missing, depth: true, then: () => computeDepth(scope) }; return; }
+    const list = scope === 'page' ? [ed.current] : pages.map((_, i) => i).filter((i) => ed.depthState(i) !== 'ok');
+    if (!list.length) { ed.toast = { text: 'Todas las páginas tienen el mapa al día' }; return; }
+    const ctrl = new AbortController();
+    job = { label: 'calcular la profundidad', title: 'Calculando la profundidad…', done: 0, total: list.length, ctrl };
+    let done = 0, ms = 0;
+    try {
+      for (const i of list) {
+        if (ctrl.signal.aborted) break;
+        const f = fileOf(i);
+        if (!f) continue;
+        const pg = $state.snapshot(pages[i]);
+        const key = ed.depthKey(i);
+        const r = await estimatePage(f, (pg.panels ?? []).map((v) => v.shape), (pg.texts ?? []).map((t) => t.shape), scrolled, { signal: ctrl.signal });
+        ed.setDepth(i, r.png, key);
+        ms += r.ms;
+        done++;
+        if (job) job.done = done;
+      }
+    } catch (e) {
+      if (!ctrl.signal.aborted) ed.toast = { text: `No se ha podido calcular la profundidad: ${(e as Error).message}` };
+    }
+    job = undefined;
+    if (done && !ed.toast) ed.toast = { text: `${ctrl.signal.aborted ? 'Parado. ' : ''}Profundidad de ${done} página${done === 1 ? '' : 's'} (${(ms / done / 1000).toFixed(1)} s por página)` };
+    if (scope === 'page' && done) ed.showDepth = true;
+  }
+  onDestroy(() => stopDepth());
 
   /**
    * Lee el texto de las imágenes y lo escribe en la transcripción (la traducción rotulada en la
@@ -473,6 +520,7 @@
     </div>
     {#if tab === 'panels'}
       <PanelList {ed} file={fileOf(ed.current)} busy={!!job} ondetect={detectHere} ondetectall={detectEmpty} />
+      <DepthPanel {ed} busy={!!job} oncompute={computeDepth} />
     {:else if tab === 'texts'}
       <TextList {ed} busy={!!job} onlangs={() => openLangs()} ondetect={detectTextsHere} ondetectall={detectTextsEmpty} onocr={readTexts} />
     {:else}
@@ -492,13 +540,13 @@
 </div>
 
 {#if reading}
-  <Reader doc={snapshot()} files={$state.snapshot(ed.files)} fileOf={(i) => fileOf(i)} start={reading}
+  <Reader doc={snapshot()} files={$state.snapshot(ed.files)} fileOf={(i) => fileOf(i)} depthOf={(i) => ed.depthOf(i)} start={reading}
     onclose={(page) => { reading = undefined; ed.goTo(page); }}
     onedit={(page, panel) => { reading = undefined; ed.goTo(page); ed.tool = 'select'; if (panel) ed.selected = panel; }} />
 {/if}
 
 {#if saveOpen}
-  <SaveDialog {opened} doc={snapshot()} extras={ed.extras()} {issues} initial={session.kind} {saving} error={saveError}
+  <SaveDialog {opened} doc={snapshot()} extras={ed.extras()} pack={ed.packEntries()} {issues} initial={session.kind} {saving} error={saveError}
     onsave={(k) => save(k)} onclose={() => (saveOpen = false)} onproblems={() => { saveOpen = false; showTab('problems'); }} />
 {/if}
 
@@ -508,6 +556,7 @@
 
 {#if ocrInstall}
   <OcrInstallDialog packs={ocrInstall.packs} lang={ocrInstall.lang} onclose={() => (ocrInstall = undefined)}
+    {...ocrInstall.depth ? { title: 'Calcular la profundidad', intro: 'Para calcular la profundidad hace falta instalar, una sola vez:', action: 'Instalar y calcular' } : {}}
     ondone={() => { const then = ocrInstall?.then; ocrInstall = undefined; then?.(); }} />
 {/if}
 

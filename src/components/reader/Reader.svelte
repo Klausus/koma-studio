@@ -7,12 +7,16 @@
   import { buildStops, camera, isStrip, sceneOf, type ReadMode } from '../../lib/reading.ts';
   import { imageUrl } from '../../lib/images.ts';
   import PageImage from '../ui/PageImage.svelte';
+  import DepthLayer from './DepthLayer.svelte';
+  import { enableTilt, parallax, recenter, setMode as setParallax, startParallax, type ParallaxMode } from '../../lib/parallax.svelte.ts';
 
-  let { doc, files = {}, fileOf, start, onclose, onedit }: {
+  let { doc, files = {}, fileOf, depthOf, start, onclose, onedit }: {
     doc: Manifest;
     /** Ficheros de traducción por id. */
     files?: Record<string, TranslationFile>;
     fileOf: (page: number) => InputFile | undefined;
+    /** Mapa de profundidad de una página (extensión depth, spec §10.1). */
+    depthOf?: (page: number) => Uint8Array | undefined;
     start: { page: number; panel?: string };
     onclose: (page: number) => void;
     onedit: (page: number, panel?: string) => void;
@@ -77,6 +81,21 @@
     wholePage = v;
     idx = find(at.page, at.panel);
   }
+
+  // --- Profundidad (paralaje) ---------------------------------------------------------------------------
+  const hasDepth = $derived(!!depthOf && doc.pages.some((p) => p.depth));
+  const canTilt = typeof window !== 'undefined' && 'DeviceOrientationEvent' in window && matchMedia('(pointer: coarse)').matches;
+  $effect(() => {
+    if (!hasDepth || parallax.mode === 'off') return;
+    return startParallax();
+  });
+  async function chooseParallax(m: ParallaxMode) {
+    // El permiso del giroscopio se pide dentro del gesto del usuario (iOS).
+    if (m === 'tilt' && !(await enableTilt())) { flash(parallax.tiltError ?? 'No se puede usar el giroscopio'); setParallax('auto'); return; }
+    recenter();
+    setParallax(m);
+  }
+  const shapesOf = (page: number) => ({ panels: (doc.pages[page].panels ?? []).map((v) => v.shape), texts: (doc.pages[page].texts ?? []).map((t) => t.shape) });
 
   // --- Cámara --------------------------------------------------------------------------------------
   const scene = $derived(sceneOf(doc, stop?.page ?? 0));
@@ -175,7 +194,13 @@
       <div class="scene" class:animate style:width="{scene.width}px" style:height="{scene.height}px"
         style:transform="translate({cam.tx}px, {cam.ty}px) scale({cam.s})" in:fade={{ duration: strip ? 0 : 160 }}>
         {#each visible as sl (sl.page)}
-          <div class="slice" style:top="{sl.y}px" style:height="{sl.h}px"><PageImage file={fileOf(sl.page)} alt="Página {sl.page + 1}" /></div>
+          <div class="slice" style:top="{sl.y}px" style:height="{sl.h}px">
+            <PageImage file={fileOf(sl.page)} alt="Página {sl.page + 1}" />
+            {#if hasDepth && parallax.mode !== 'off'}
+              {@const png = depthOf?.(sl.page)}
+              {#if png}<DepthLayer file={fileOf(sl.page)} {png} {...shapesOf(sl.page)} />{/if}
+            {/if}
+          </div>
         {/each}
         {#if painted}
           {#each visible as sl (sl.page)}
@@ -212,6 +237,14 @@
       </select>
     {/if}
     <div class="grow"></div>
+    {#if hasDepth}
+      <select class="tr" aria-label="Profundidad" value={parallax.mode} onchange={(e) => chooseParallax(e.currentTarget.value as ParallaxMode)} title="Efecto de profundidad (paralaje)">
+        <option value="off">Sin profundidad</option>
+        <option value="pointer">Profundidad: {canTilt ? 'dedo' : 'ratón'}</option>
+        {#if canTilt}<option value="tilt">Profundidad: giroscopio</option>{/if}
+        <option value="auto">Profundidad: automática</option>
+      </select>
+    {/if}
     {#if mode === 'panels' && !strip}
       <label class="check"><input type="checkbox" checked={wholePage} onchange={(e) => setWholePage(e.currentTarget.checked)} /> Página entera antes</label>
     {/if}

@@ -1,7 +1,7 @@
 // Validación en vivo con el validador de referencia de koma (el mismo que usa la línea de órdenes):
-// esquemas y reglas S1–S23 sobre el documento tal como se guardaría.
+// esquemas y reglas S1–S26 sobre el documento tal como se guardaría.
 import { validatePackage, type Issue } from 'koma-validate';
-import { buildComicInfo, type InputFile, type Manifest, type TranslationFile } from 'koma-js';
+import { buildComicInfo, type InputFile, type Manifest, type PackEntry, type TranslationFile } from 'koma-js';
 import type { Opened } from './open.ts';
 
 export type { Issue };
@@ -36,7 +36,8 @@ export class ValidationContext {
     onProgress?.();
   }
 
-  check(doc: Manifest, extras: { name: string; data: unknown }[]): Issue[] {
+  check(doc: Manifest, extras: { name: string; data: unknown }[], pack: PackEntry[] = []): Issue[] {
+    const packed = new Map(pack.map((e) => [e.name, e.data]));
     const extra = new Map(extras.map((e) => [e.name, e.data]));
     const translations = extras.map((e) => e.data as TranslationFile).filter((d) => d && typeof d === 'object' && 'texts' in d);
     const { issues } = validatePackage({
@@ -51,6 +52,8 @@ export class ValidationContext {
       externalTranslations: [],
       // El ComicInfo.xml que se escribiría al guardar.
       comicInfo: buildComicInfo(doc, translations, this.originalComicInfo),
+      // El koma.pack que se escribiría (spec §2.5).
+      packs: pack.length ? [{ label: 'koma.pack', files: new Set(packed.keys()), readHead: (p, n) => packed.get(p)?.subarray(0, n) }] : [],
     });
     return issues;
   }

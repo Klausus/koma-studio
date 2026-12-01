@@ -14,6 +14,10 @@ declare module 'koma-validate' {
     manifestOnly: boolean;
     externalTranslations: { file: string; raw: Uint8Array }[];
     comicInfo?: string;
+    /** `koma.pack` abiertos (spec §2.5), en orden de búsqueda. */
+    packs?: Pack[];
+    packIssues?: { file: string; message: string }[];
   }
+  export interface Pack { label: string; files: Set<string>; readHead(path: string, n: number): Uint8Array | undefined }
   export function validatePackage(pkg: Package): Result;
 }

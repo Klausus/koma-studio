@@ -5,7 +5,7 @@
   import { openAny, readDrop, OpenError, type Opened } from './lib/open.ts';
   import { applyDraft, buildDraft, type Draft } from './lib/draft.ts';
   import { releaseImages } from './lib/images.ts';
-  import { dropRecovery, loadRecovery, recoveryKey, type Recovery } from './lib/recovery.ts';
+  import { dropRecovery, loadPackRecovery, loadRecovery, recoveryKey, type Recovery } from './lib/recovery.ts';
   import { Session } from './lib/session.svelte.ts';
   import { extrasOf, fingerprint, loadDocument } from './lib/editor.svelte.ts';
   import { applyUpdate, onLaunchFiles, pwa } from './lib/pwa.svelte.ts';
@@ -74,7 +74,10 @@
   }
 
   /** Seguir con lo que quedó en la copia local: directamente al editor, con sus datos en el asistente. */
-  function recover() {
+  async function recover() {
+    // Los mapas de profundidad de la copia local sustituyen a los del archivo.
+    const pack = await loadPackRecovery(session!.key);
+    if (pack) { for (const k of Object.keys(opened!.pack)) delete opened!.pack[k]; Object.assign(opened!.pack, pack); }
     manifest = recovery!.manifest;
     extra = recovery!.extra ?? opened!.extra;
     draft = buildDraft({ ...opened!, manifest: recovery!.manifest, isKoma: true });

@@ -38,4 +38,11 @@ export function recoveryKey(o: Opened): string {
 // Si el navegador no deja usar IndexedDB (modo privado estricto...), simplemente no hay copia local.
 export const loadRecovery = (key: string) => tx<Recovery | undefined>('readonly', (s) => s.get(key)).catch(() => undefined);
 export const saveRecovery = (r: Recovery) => tx('readwrite', (s) => s.put(r)).then(() => true, () => false);
-export const dropRecovery = (key: string) => tx('readwrite', (s) => s.delete(key)).catch(() => undefined);
+export const dropRecovery = (key: string) =>
+  tx('readwrite', (s) => s.delete(key)).then(() => tx('readwrite', (s) => s.delete(`${key}#pack`))).catch(() => undefined);
+
+/** Los recursos de koma.pack (mapas de profundidad), aparte: pesan más y cambian poco. */
+export const savePackRecovery = (key: string, pack: Record<string, Uint8Array>) =>
+  tx('readwrite', (s) => s.put({ key: `${key}#pack`, pack })).then(() => true, () => false);
+export const loadPackRecovery = (key: string) =>
+  tx<{ pack: Record<string, Uint8Array> } | undefined>('readonly', (s) => s.get(`${key}#pack`)).then((r) => r?.pack, () => undefined);
