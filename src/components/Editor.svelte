@@ -12,8 +12,9 @@
   import TextList from './editor/TextList.svelte';
   import LangsDialog from './editor/LangsDialog.svelte';
   import OcrInstallDialog from './editor/OcrInstallDialog.svelte';
-  import { missingDepth, missingFor, ocr, refreshOcr } from '../lib/ocr/install.svelte.ts';
-  import { estimatePage, stop as stopDepth } from '../lib/depth/engine.ts';
+  import { missing, missingFor, ocr, refreshOcr } from '../lib/ocr/install.svelte.ts';
+  import { estimatePages, stop as stopDepth } from '../lib/depth/engine.ts';
+  import { BACKEND_LABEL, chosen, depthSettings, detect, markGpuBad, packsFor, workersFor } from '../lib/depth/device.svelte.ts';
   import DepthPanel from './editor/DepthPanel.svelte';
   import { modelFor, type OcrPack } from '../lib/ocr/packs.ts';
   import { loadPage, recognize, toolName } from '../lib/ocr/engine.ts';
@@ -236,33 +237,55 @@
   async function computeDepth(scope: 'page' | 'all') {
     if (job) return;
     if (!ocr.checked) await refreshOcr();
-    const missing = missingDepth();
-    if (missing.length) { ocrInstall = { packs: missing, depth: true, then: () => computeDepth(scope) }; return; }
+    // Vía de este equipo (D31): la elegida en Ajustes o la mejor que admite.
+    const info = await detect();
+    let backend = chosen(info);
+    const need = missing(packsFor(backend));
+    if (need.length) { ocrInstall = { packs: need, depth: true, then: () => computeDepth(scope) }; return; }
     const list = scope === 'page' ? [ed.current] : pages.map((_, i) => i).filter((i) => ed.depthState(i) !== 'ok');
     if (!list.length) { ed.toast = { text: 'Todas las páginas tienen el mapa al día' }; return; }
     const ctrl = new AbortController();
-    job = { label: 'calcular la profundidad', title: 'Calculando la profundidad…', done: 0, total: list.length, ctrl };
-    let done = 0, ms = 0;
+    job = { label: 'calcular la profundidad', title: `Calculando la profundidad (${backend === 'cpu' ? 'CPU' : 'GPU'})…`, done: 0, total: list.length, ctrl };
+    let done = 0;
+    const start = performance.now();
+    const keys = new Map(list.map((i) => [i, ed.depthKey(i)]));
+    const tasks = (idx: number[]) => idx.flatMap((i) => {
+      const f = fileOf(i);
+      const pg = $state.snapshot(pages[i]);
+      return f ? [{ index: i, file: f, panels: (pg.panels ?? []).map((v) => v.shape), texts: (pg.texts ?? []).map((t) => t.shape) }] : [];
+    });
+    const onPage = (i: number, png: Uint8Array, _ms: number, perInference: number) => {
+      ed.setDepth(i, png, keys.get(i));
+      done++;
+      if (job) job.done = done;
+      // En automático, una GPU que va más lenta que la CPU no compensa: se recuerda y se sigue en la CPU.
+      if (backend !== 'cpu' && depthSettings.mode === 'auto' && perInference > 1200) throw new GpuSlow();
+    };
+    let note = '';
     try {
-      for (const i of list) {
-        if (ctrl.signal.aborted) break;
-        const f = fileOf(i);
-        if (!f) continue;
-        const pg = $state.snapshot(pages[i]);
-        const key = ed.depthKey(i);
-        const r = await estimatePage(f, (pg.panels ?? []).map((v) => v.shape), (pg.texts ?? []).map((t) => t.shape), scrolled, { signal: ctrl.signal });
-        ed.setDepth(i, r.png, key);
-        ms += r.ms;
-        done++;
-        if (job) job.done = done;
+      try {
+        await estimatePages(tasks(list), backend, workersFor(info), scrolled, { signal: ctrl.signal, onPage });
+      } catch (e) {
+        // La GPU falla o va lenta: en automático se pasa a la CPU con lo que falte.
+        if (backend === 'cpu' || ctrl.signal.aborted || depthSettings.mode !== 'auto') throw e;
+        markGpuBad(info, e instanceof GpuSlow ? 'va más lenta que la CPU' : (e as Error).message);
+        backend = chosen(info);
+        note = e instanceof GpuSlow ? ' · la GPU iba lenta: se sigue en la CPU' : ' · la GPU ha fallado: se sigue en la CPU';
+        const rest = list.filter((i) => ed.depthState(i) !== 'ok');
+        const need2 = missing(packsFor(backend));
+        if (need2.length) { job = undefined; ocrInstall = { packs: need2, depth: true, then: () => computeDepth(scope) }; return; }
+        if (job) job.title = 'Calculando la profundidad (CPU)…';
+        await estimatePages(tasks(rest), backend, workersFor(info), scrolled, { signal: ctrl.signal, onPage });
       }
     } catch (e) {
       if (!ctrl.signal.aborted) ed.toast = { text: `No se ha podido calcular la profundidad: ${(e as Error).message}` };
     }
     job = undefined;
-    if (done && !ed.toast) ed.toast = { text: `${ctrl.signal.aborted ? 'Parado. ' : ''}Profundidad de ${done} página${done === 1 ? '' : 's'} (${(ms / done / 1000).toFixed(1)} s por página)` };
+    const wall = (performance.now() - start) / 1000;
+    if (done && !ed.toast) ed.toast = { text: `${ctrl.signal.aborted ? 'Parado. ' : ''}Profundidad de ${done} página${done === 1 ? '' : 's'} en ${wall.toFixed(1)} s (${BACKEND_LABEL[backend]})${note}` };
     if (scope === 'page' && done) ed.showDepth = true;
   }
+  class GpuSlow extends Error { constructor() { super('la GPU va más lenta que la CPU'); } }
   onDestroy(() => stopDepth());
 
   /**

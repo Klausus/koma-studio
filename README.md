@@ -44,10 +44,15 @@ Lee el texto de los bocadillos y lo escribe en la transcripción. Funciona en tu
 
 ## Profundidad (paralaje)
 
-Calcula en tu equipo la profundidad de cada viñeta con [Depth Anything V2 Small](https://huggingface.co/depth-anything/Depth-Anything-V2-Small) (versión int8 de onnx-community, 27 MB, Apache-2.0), sobre el mismo motor que el OCR y en segundo plano, sin bloquear el editor.
+Calcula en tu equipo la profundidad de cada viñeta con [Depth Anything V2 Small](https://huggingface.co/depth-anything/Depth-Anything-V2-Small) (versiones ONNX de onnx-community, Apache-2.0), en segundo plano, sin bloquear el editor.
 
-- **Se instala aparte,** como el OCR: al calcular la primera vez o desde Ajustes.
-- **Viñeta a viñeta:** cada viñeta se calcula y se normaliza por separado, sin contar los textos, y se compone un mapa gris de 768 px (unos 50–75 KB por página). Hoy tarda unos 6 s por página en la CPU; el cálculo con WebGPU queda pendiente.
+- **Elige solo dónde calcular, según el equipo** (se puede cambiar en Ajustes):
+  - en la **GPU** con WebGPU y el modelo fp16 (50 MB) si la GPU admite media precisión, o fp32 (99 MB) si no;
+  - en la **CPU** con el modelo int8 (27 MB) y varias páginas a la vez si no hay GPU útil. Si la GPU falla o va más lenta que la CPU, se pasa a la CPU y se recuerda.
+
+  En un Mac con A18 Pro: 0,6 s por página en la GPU, 3,3 s en la CPU con 4 páginas a la vez.
+- **Se instala aparte,** como el OCR, y solo lo que use el equipo: al calcular la primera vez o desde Ajustes.
+- **Viñeta a viñeta:** cada viñeta se calcula y se normaliza por separado, sin contar los textos, y se compone un mapa gris de 768 px (unos 50–75 KB por página).
 - **Al leer no hace falta ningún modelo:** la vista de lectura pinta la página y su mapa con WebGL2. Empieza desactivada si el sistema pide reducir el movimiento.
 
 ## Aplicación instalable (PWA)

@@ -55,6 +55,7 @@ export default defineConfig({
       'image-size': here('./node_modules/image-size'),
       // ONNX Runtime sin el motor incrustado: lo carga de ocr/ort/, que se instala aparte.
       'ort-wasm': here('./node_modules/onnxruntime-web/dist/ort.wasm.min.mjs'),
+      'ort-webgpu': here('./node_modules/onnxruntime-web/dist/ort.webgpu.min.mjs'),
     },
   },
   optimizeDeps: { include: ['ajv/dist/2020.js', 'ajv-formats', 'image-size'], exclude: ['koma-js'] },

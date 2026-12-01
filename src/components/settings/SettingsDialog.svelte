@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import OcrPacks from './OcrPacks.svelte';
-  import { DEPTH } from '../../lib/ocr/packs.ts';
+  import DepthSettings from './DepthSettings.svelte';
   import { install, pwa } from '../../lib/pwa.svelte.ts';
   import { ocr, refreshOcr } from '../../lib/ocr/install.svelte.ts';
   import { mb } from '../../lib/ocr/format.ts';
@@ -37,8 +37,8 @@
 
     <section>
       <h3>Profundidad (paralaje)</h3>
-      <p class="small muted">Calcula la profundidad de cada viñeta para que, al leer, el dibujo se mueva un poco al inclinar el móvil o mover el ratón, mientras los textos quedan quietos. Usa el mismo motor que el OCR y <b>Depth Anything V2 Small</b>. Solo hace falta para calcular: para leer con el efecto no se necesita nada.</p>
-      <OcrPacks items={[DEPTH]} soon={false} />
+      <p class="small muted">Calcula la profundidad de cada viñeta para que, al leer, el dibujo se mueva un poco al inclinar el móvil o mover el ratón, mientras los textos quedan quietos. Usa <b>Depth Anything V2 Small</b>, en la tarjeta gráfica si la hay y si no en el procesador. Solo hace falta para calcular: para leer con el efecto no se necesita nada.</p>
+      <DepthSettings />
     </section>
 
     <section>

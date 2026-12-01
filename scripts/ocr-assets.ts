@@ -7,14 +7,14 @@ import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DEPTH, MODELS, RUNTIME } from '../src/lib/ocr/packs.ts';
+import { DEPTH_MODELS, MODELS, RUNTIME, RUNTIME_GPU } from '../src/lib/ocr/packs.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const pub = (p: string) => join(root, 'public', p);
 const sha256 = (b: Uint8Array) => createHash('sha256').update(b).digest('hex');
 
-// Motor
-for (const f of RUNTIME.files) {
+// Motores (CPU y GPU)
+for (const f of [...RUNTIME.files, ...RUNTIME_GPU.files]) {
   const from = join(root, 'node_modules/onnxruntime-web/dist', f.path.split('/').pop()!);
   mkdirSync(dirname(pub(f.path)), { recursive: true });
   copyFileSync(from, pub(f.path));
@@ -54,15 +54,15 @@ for (const m of MODELS) {
     writeFileSync(chars, JSON.stringify({ model: s.repo, revision: s.revision, chars: dict }));
   }
 }
-// Profundidad (paralaje): un solo fichero ONNX.
-{
-  const s = DEPTH.source!;
-  const onnx = pub(DEPTH.files[0].path);
+// Profundidad (paralaje): un fichero ONNX por versión (CPU int8, GPU fp16 y fp32).
+for (const d of DEPTH_MODELS) {
+  const s = d.source!;
+  const onnx = pub(d.files[0].path);
   mkdirSync(dirname(onnx), { recursive: true });
   if (!existsSync(onnx) || sha256(readFileSync(onnx)) !== s.sha256) {
-    process.stdout.write(`Profundidad: descargando ${DEPTH.label} (${(DEPTH.files[0].size / 1e6).toFixed(1)} MB)… `);
+    process.stdout.write(`Profundidad: descargando ${d.label} (${(d.files[0].size / 1e6).toFixed(1)} MB)… `);
     const bytes = new Uint8Array(await (await fetch(`https://huggingface.co/${s.repo}/resolve/${s.revision}/${s.file}`)).arrayBuffer());
-    if (sha256(bytes) !== s.sha256) throw new Error('depth: la huella del modelo no coincide');
+    if (sha256(bytes) !== s.sha256) throw new Error(`${d.id}: la huella del modelo no coincide`);
     writeFileSync(onnx, bytes);
     console.log('ok');
   }

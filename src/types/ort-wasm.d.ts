@@ -2,3 +2,8 @@
 declare module 'ort-wasm' {
   export * from 'onnxruntime-web';
 }
+
+// ONNX Runtime Web con WebGPU (la profundidad en la GPU); carga su motor (.asyncify.wasm) igual.
+declare module 'ort-webgpu' {
+  export * from 'onnxruntime-web';
+}
