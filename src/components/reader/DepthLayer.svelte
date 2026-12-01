@@ -7,7 +7,7 @@
   import { onDestroy } from 'svelte';
   import { bbox, motionMask, type InputFile, type Shape } from 'koma-js';
   import { imageUrl } from '../../lib/images.ts';
-  import { parallax, pose } from '../../lib/parallax.svelte.ts';
+  import { parallax, pose, strengthValue } from '../../lib/parallax.svelte.ts';
 
   let { file, png, panels, texts }: { file?: InputFile; png: Uint8Array; panels: Shape[]; texts: Shape[] } = $props();
 
@@ -130,7 +130,7 @@ void main() {
         const dpr = devicePixelRatio || 1;
         const w = Math.max(1, Math.round(Math.min(image.naturalWidth, 4096, r.width * dpr)));
         const h = Math.max(1, Math.round(w / aspect));
-        const k = parallax.mode === 'off' ? 0 : 0.022 * parallax.strength;
+        const k = parallax.mode === 'off' ? 0 : 0.022 * strengthValue();
         const x = pose.x * k, y = pose.y * k;
         if (w === drawn.w && h === drawn.h && Math.abs(x - drawn.x) < 1e-5 && Math.abs(y - drawn.y) < 1e-5) return;
         if (el.width !== w || el.height !== h) { el.width = w; el.height = h; gl.viewport(0, 0, w, h); }

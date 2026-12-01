@@ -16,10 +16,33 @@ function load(): ParallaxMode {
   return reduceMotion() ? 'off' : touch() ? 'auto' : 'pointer';
 }
 
+/** Niveles de intensidad: cuánto se desplaza el dibujo (1 es lo normal). */
+export const STRENGTHS = [
+  { id: 'subtle', label: 'Sutil', value: 0.5 },
+  { id: 'normal', label: 'Normal', value: 1 },
+  { id: 'marked', label: 'Marcada', value: 1.6 },
+  { id: 'strong', label: 'Intensa', value: 2.3 },
+] as const;
+/** Velocidades del modo automático (1 es la media: un vaivén cada 9 s más o menos). */
+export const SPEEDS = [
+  { id: 'slow', label: 'Lenta', value: 0.5 },
+  { id: 'medium', label: 'Media', value: 1 },
+  { id: 'fast', label: 'Rápida', value: 1.8 },
+] as const;
+export type StrengthId = (typeof STRENGTHS)[number]['id'];
+export type SpeedId = (typeof SPEEDS)[number]['id'];
+
+function pref<T extends string>(key: string, allowed: readonly { id: T }[], d: T): T {
+  try { const v = localStorage.getItem(`koma.read.${key}`); return allowed.some((a) => a.id === v) ? (v as T) : d; } catch { return d; }
+}
+
 export const parallax = $state({
   mode: load(),
-  /** Intensidad: 1 es lo normal. */
-  strength: 1,
+  /** Intensidad elegida. */
+  strengthId: pref<StrengthId>('parallaxStrength', STRENGTHS, 'normal'),
+  /** Velocidad del modo automático. */
+  speedId: pref<SpeedId>('parallaxSpeed', SPEEDS, 'medium'),
+
   /** Por qué no funciona el giroscopio, si no funciona. */
   tiltError: undefined as string | undefined,
 });
@@ -27,6 +50,18 @@ export const parallax = $state({
 /** Postura actual, ya suavizada (no es reactiva: la leen las capas en cada fotograma). */
 export const pose = { x: 0, y: 0, t: 0 };
 const target = { x: 0, y: 0 };
+
+/** Multiplicador de la intensidad elegida (lo leen las capas en cada fotograma). */
+export const strengthValue = () => STRENGTHS.find((s) => s.id === parallax.strengthId)!.value;
+
+export function setStrength(id: StrengthId) {
+  parallax.strengthId = id;
+  try { localStorage.setItem('koma.read.parallaxStrength', id); } catch { /* sin almacenamiento */ }
+}
+export function setSpeed(id: SpeedId) {
+  parallax.speedId = id;
+  try { localStorage.setItem('koma.read.parallaxSpeed', id); } catch { /* sin almacenamiento */ }
+}
 
 export function setMode(m: ParallaxMode) {
   parallax.mode = m;
@@ -55,7 +90,7 @@ export function recenter() { neutral = undefined; }
 
 /** Arranca la fuente de movimiento elegida. Devuelve cómo pararla. */
 export function startParallax(): () => void {
-  let raf = 0, last = performance.now();
+  let raf = 0, last = performance.now(), phase = 0;
   const clamp = (v: number) => Math.max(-1, Math.min(1, v));
   const onPointer = (e: PointerEvent) => {
     if (parallax.mode !== 'pointer') return;
@@ -78,9 +113,10 @@ export function startParallax(): () => void {
     const dt = Math.min(0.1, (now - last) / 1000);
     last = now;
     if (parallax.mode === 'auto') {
-      const t = now / 1000;
-      target.x = Math.sin(t * 0.7);
-      target.y = Math.sin(t * 0.45) * 0.6;
+      // La fase avanza con la velocidad elegida (cambiarla no da saltos).
+      phase += dt * SPEEDS.find((s) => s.id === parallax.speedId)!.value;
+      target.x = Math.sin(phase * 0.7);
+      target.y = Math.sin(phase * 0.45) * 0.6;
     } else if (parallax.mode === 'off') { target.x = 0; target.y = 0; }
     // Suavizado exponencial por tiempo (igual a 30 o a 120 fotogramas por segundo).
     const k = 1 - Math.exp(-dt * 8);

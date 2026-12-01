@@ -8,7 +8,7 @@
   import { imageUrl } from '../../lib/images.ts';
   import PageImage from '../ui/PageImage.svelte';
   import DepthLayer from './DepthLayer.svelte';
-  import { enableTilt, parallax, recenter, setMode as setParallax, startParallax, type ParallaxMode } from '../../lib/parallax.svelte.ts';
+  import { enableTilt, parallax, recenter, setMode as setParallax, setSpeed, setStrength, SPEEDS, startParallax, STRENGTHS, type ParallaxMode, type SpeedId, type StrengthId } from '../../lib/parallax.svelte.ts';
 
   let { doc, files = {}, fileOf, depthOf, start, onclose, onedit }: {
     doc: Manifest;
@@ -244,6 +244,16 @@
         {#if canTilt}<option value="tilt">Profundidad: giroscopio</option>{/if}
         <option value="auto">Profundidad: automática</option>
       </select>
+      {#if parallax.mode !== 'off'}
+        <select class="tr small-sel" aria-label="Intensidad de la profundidad" value={parallax.strengthId} onchange={(e) => setStrength(e.currentTarget.value as StrengthId)} title="Cuánto se mueve el dibujo">
+          {#each STRENGTHS as s (s.id)}<option value={s.id}>Intensidad: {s.label.toLowerCase()}</option>{/each}
+        </select>
+        {#if parallax.mode === 'auto'}
+          <select class="tr small-sel" aria-label="Velocidad del movimiento automático" value={parallax.speedId} onchange={(e) => setSpeed(e.currentTarget.value as SpeedId)} title="Velocidad del movimiento automático">
+            {#each SPEEDS as s (s.id)}<option value={s.id}>Velocidad: {s.label.toLowerCase()}</option>{/each}
+          </select>
+        {/if}
+      {/if}
     {/if}
     {#if mode === 'panels' && !strip}
       <label class="check"><input type="checkbox" checked={wholePage} onchange={(e) => setWholePage(e.currentTarget.checked)} /> Página entera antes</label>
@@ -293,6 +303,7 @@
   .seg button { padding: 6px 14px; border: 0; border-radius: 999px; background: none; color: rgb(255 255 255 / 0.75); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
   .seg button[aria-checked="true"] { background: #fff; color: #111; }
   .tr { min-height: 34px; max-width: 260px; padding: 0 10px; border: 1px solid rgb(255 255 255 / 0.22); border-radius: 999px; background: rgb(20 20 22 / 0.9); color: inherit; font: inherit; font-size: 14px; font-weight: 600; }
+  .small-sel { max-width: 190px; }
   .check { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; color: rgb(255 255 255 / 0.85); cursor: pointer; white-space: nowrap; }
   .check input { accent-color: var(--accent); width: 16px; height: 16px; }
   .where { font-weight: 700; font-size: 14px; white-space: nowrap; }
