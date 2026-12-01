@@ -6,7 +6,9 @@
 // manchas pequeñas (acentos, puntos de ¡ ¿ i) se unen a la línea que tienen debajo o encima.
 
 export interface Gray { width: number; height: number; data: Uint8Array }
-export interface LineBox { x0: number; y0: number; x1: number; y1: number }
+export interface Box { x0: number; y0: number; x1: number; y1: number }
+/** Una línea: su caja (con margen) y las manchas de tinta que la forman. */
+export interface LineBox extends Box { blobs: Box[] }
 
 /** Umbral de Otsu sobre el histograma de grises. */
 function otsu(data: Uint8Array): number {
@@ -29,7 +31,8 @@ function otsu(data: Uint8Array): number {
   return t;
 }
 
-interface Blob { x0: number; y0: number; x1: number; y1: number; n: number }
+interface Blob extends Box { n: number }
+interface Line extends Box { blobs: Blob[] }
 
 /**
  * `mask` (1 = dentro de la forma de la región) permite quitar lo que toca el contorno sin encoger la
@@ -84,26 +87,27 @@ export function textLines(g: Gray, mask?: Uint8Array): LineBox[] {
 
   // Líneas: manchas que se solapan en vertical.
   big.sort((a, b) => (a.y0 + a.y1) - (b.y0 + b.y1));
-  const lines: LineBox[] = [];
+  const lines: Line[] = [];
+  const grow = (l: Line, b: Blob) => { l.x0 = Math.min(l.x0, b.x0); l.x1 = Math.max(l.x1, b.x1); l.y0 = Math.min(l.y0, b.y0); l.y1 = Math.max(l.y1, b.y1); l.blobs.push(b); };
   for (const b of big) {
     const bh = b.y1 - b.y0 + 1;
     const line = lines.find((l) => {
       const ov = Math.min(l.y1, b.y1) - Math.max(l.y0, b.y0) + 1;
       return ov >= Math.min(bh, l.y1 - l.y0 + 1) * 0.4;
     });
-    if (line) { line.x0 = Math.min(line.x0, b.x0); line.x1 = Math.max(line.x1, b.x1); line.y0 = Math.min(line.y0, b.y0); line.y1 = Math.max(line.y1, b.y1); }
-    else lines.push({ ...b });
+    if (line) grow(line, b);
+    else lines.push({ x0: b.x0, y0: b.y0, x1: b.x1, y1: b.y1, blobs: [b] });
   }
   // Acentos y puntos: a la línea más cercana en vertical (si está cerca).
   for (const s of small) {
     const cy = (s.y0 + s.y1) / 2, cx = (s.x0 + s.x1) / 2;
-    let best: LineBox | undefined, bd = Infinity;
+    let best: Line | undefined, bd = Infinity;
     for (const l of lines) {
       if (cx < l.x0 - med || cx > l.x1 + med) continue;
       const d = cy < l.y0 ? l.y0 - cy : cy > l.y1 ? cy - l.y1 : 0;
       if (d < bd) { bd = d; best = l; }
     }
-    if (best && bd <= med * 0.8) { best.x0 = Math.min(best.x0, s.x0); best.x1 = Math.max(best.x1, s.x1); best.y0 = Math.min(best.y0, s.y0); best.y1 = Math.max(best.y1, s.y1); }
+    if (best && bd <= med * 0.8) grow(best, s);
   }
   // Las «líneas» mucho más bajas que las de texto son trazos sueltos del dibujo.
   const lh = lines.map((l) => l.y1 - l.y0 + 1).sort((a, b) => a - b);
@@ -117,6 +121,7 @@ export function textLines(g: Gray, mask?: Uint8Array): LineBox[] {
       return {
         x0: Math.max(0, Math.round(l.x0 - lh * 0.3)), x1: Math.min(w - 1, Math.round(l.x1 + lh * 0.3)),
         y0: Math.max(0, Math.round(l.y0 - lh * 0.15)), y1: Math.min(h - 1, Math.round(l.y1 + lh * 0.15)),
+        blobs: l.blobs.sort((a, b) => a.x0 - b.x0).map(({ x0, y0, x1, y1 }) => ({ x0, y0, x1, y1 })),
       };
     });
 }
@@ -125,14 +130,20 @@ export function textLines(g: Gray, mask?: Uint8Array): LineBox[] {
  * Une las líneas en un texto: los guiones de final de línea (palabras partidas, muy comunes en el
  * rotulado de cómic) se quitan; lo demás se une con un espacio.
  */
-export function joinLines(lines: string[]): string {
-  let out = '';
-  for (const raw of lines) {
-    const l = raw.trim();
+export function joinLines(lines: (string | { text: string; hyphen?: boolean })[]): string {
+  let out = '', glue = false;
+  for (const item of lines) {
+    const l = (typeof item === 'string' ? item : item.text).trim();
+    const hyphen = typeof item !== 'string' && !!item.hyphen;
     if (!l) continue;
-    if (!out) { out = l; continue; }
-    if (/\p{L}[-‐]$/u.test(out) && /^\p{L}/u.test(l)) out = out.slice(0, -1) + l;
+    if (!out) out = l;
+    else if (glue && /^\p{L}/u.test(l)) out += l;
+    else if (/\p{L}[-‐]$/u.test(out) && /^\p{L}/u.test(l)) out = out.slice(0, -1) + l;
     else out += ` ${l}`;
+    // Guion de final de línea visto en la imagen: si acaba en letra, la palabra sigue en la línea
+    // siguiente; si no (diálogo: «¿VERDAD?-»), el guion se queda.
+    glue = false;
+    if (hyphen) { if (/\p{L}$/u.test(out)) glue = true; else out += '-'; }
   }
   return out
     .replace(/\s+([,.;:!?…»)])/g, '$1').replace(/([¡¿«(])\s+/g, '$1')
@@ -157,4 +168,76 @@ export function ctcDecode(probs: Float32Array, steps: number, classes: number, c
     prev = best;
   }
   return { text, confidence: n ? conf / n : 0 };
+}
+
+/** Un trozo de línea: texto que lee el modelo, o un signo de apertura que se reconoce por su forma. */
+export type Segment = { kind: 'text'; x0: number; x1: number } | { kind: 'mark'; guess: '¡' | '¿' };
+export interface LineParts { segments: Segment[]; /** Termina en guion (palabra partida). */ hyphen: boolean }
+
+/** Altura de las letras de una región (mediana de las manchas grandes de todas sus líneas). */
+export function letterHeight(lines: LineBox[]): number {
+  const hs = lines.flatMap((l) => l.blobs.map((b) => b.y1 - b.y0 + 1)).sort((a, b) => a - b);
+  if (!hs.length) return 1;
+  const tall = hs.filter((h) => h >= hs[hs.length - 1] * 0.5);
+  return tall[tall.length >> 1];
+}
+
+/**
+ * Parte una línea por su forma. «¡» y «¿» son un punto pequeño arriba y un trazo que empieza más
+ * abajo, dentro de la altura de las mayúsculas (al revés que «!» y «?», y por debajo del acento de
+ * «Í» o la virgulilla de «Ñ», que quedan por encima); en cursiva el punto se desplaza a un lado. El
+ * modelo los confunde con «i», «I» o «L». Si es «¡» o «¿» lo decide luego el signo de cierre. El guion
+ * de final de línea es una raya corta, horizontal y a media altura.
+ * `H`: altura de las letras de la región. `marks`: buscar signos invertidos (idiomas que los usan).
+ */
+export function lineParts(line: LineBox, H: number, marks: boolean): LineParts {
+  const blobs = line.blobs.map((b) => ({ ...b, h: b.y1 - b.y0 + 1, w: b.x1 - b.x0 + 1 })).sort((a, b) => a.x0 - b.x0);
+  const main = blobs.filter((b) => b.h >= H * 0.75 && b.h <= H * 1.4);
+  const med = (a: number[]) => [...a].sort((x, y) => x - y)[a.length >> 1];
+  const capTop = main.length ? med(main.map((b) => b.y0)) : line.y0 + (line.y1 - line.y0 + 1 - H) / 2;
+  const rel = (y: number) => (y - capTop) / H;
+  // ¿Texto en mayúsculas? (pocas letras que empiecen por debajo de la línea de las mayúsculas)
+  const caps = main.filter((b) => rel(b.y0) > 0.25).length <= main.length * 0.2;
+
+  /** ¿Son `dot` y `stem` un signo invertido? */
+  const inverted = (dot: (typeof blobs)[number], stem: (typeof blobs)[number]) =>
+    dot.h <= H * 0.4 && dot.w <= H * 0.6 && rel(dot.y0) >= -0.2 && rel(dot.y1) <= 0.5
+    && stem.h >= H * 0.35 && rel(stem.y0) >= 0.2 && rel(stem.y1) >= 0.7
+    && (dot.x0 + dot.x1) / 2 >= stem.x0 - H * 0.3 && (dot.x0 + dot.x1) / 2 <= stem.x1 + H * 0.4;
+
+  const segments: Segment[] = [];
+  const pad = Math.round(H * 0.3);
+  let run: typeof blobs = [];
+  let left = line.x0;
+  const flush = (limitR: number) => {
+    if (!run.length) return;
+    const x0 = Math.min(...run.map((b) => b.x0)), x1 = Math.max(...run.map((b) => b.x1));
+    // El margen no entra en el signo de al lado, pero el recorte nunca corta una letra (en cursiva
+    // el punto del signo se monta sobre la letra siguiente).
+    segments.push({ kind: 'text', x0: Math.min(x0, Math.max(left, x0 - pad)), x1: Math.max(x1, Math.min(limitR, x1 + pad)) });
+    run = [];
+  };
+  // Guion final: la última mancha, sola, corta, horizontal y a media altura, tras otra cosa.
+  const last = blobs[blobs.length - 1];
+  const hyphen = blobs.length > 1 && last.w >= last.h * 1.8 && last.w >= H * 0.25 && last.h <= H * 0.35
+    && rel((last.y0 + last.y1) / 2) >= 0.3 && rel((last.y0 + last.y1) / 2) <= 0.75;
+  const body = hyphen ? blobs.slice(0, -1) : blobs;
+  for (let i = 0; i < body.length; i++) {
+    const b = body[i];
+    // El punto y el trazo, en cualquier orden de izquierda a derecha (en cursiva, el punto va detrás).
+    // Y siempre al principio de una palabra: con hueco delante (una «Í» va pegada a su palabra).
+    const wordStart = i === 0 || b.x0 - Math.max(...body.slice(0, i).map((p) => p.x1)) >= H * 0.3;
+    const pair = marks && caps && wordStart ? [body[i + 1]].filter(Boolean).find((n) => inverted(b, n) || inverted(n, b)) : undefined;
+    if (pair) {
+      const stem = inverted(b, pair) ? pair : b;
+      flush(Math.min(b.x0, pair.x0) - 1);
+      segments.push({ kind: 'mark', guess: stem.w / stem.h <= 0.7 ? '¡' : '¿' });
+      left = Math.max(b.x1, pair.x1) + 1;
+      i++;
+      continue;
+    }
+    run.push(b);
+  }
+  flush(hyphen ? last.x0 - 1 : line.x1);
+  return { segments, hyphen };
 }

@@ -59,3 +59,50 @@ test('mayúsculas del rotulado y recorte con lo de fuera en blanco', () => {
   assert.equal(r.gray.data[0], 255);
   assert.equal(r.mask[55], 1);
 });
+
+import { letterHeight, lineParts, type LineBox } from '../src/lib/ocr/lines.ts';
+import { fixInvertedMarks } from '../src/lib/ocr/orthography.ts';
+
+/** Una línea a partir de sus manchas (x0, y0, ancho, alto); letras de 40 px de alto con su línea en y=100. */
+const line = (...blobs: [number, number, number, number][]): LineBox => {
+  const bs = blobs.map(([x, y, w, h]) => ({ x0: x, y0: y, x1: x + w - 1, y1: y + h - 1 }));
+  return { x0: Math.min(...bs.map((b) => b.x0)), y0: Math.min(...bs.map((b) => b.y0)), x1: Math.max(...bs.map((b) => b.x1)), y1: Math.max(...bs.map((b) => b.y1)), blobs: bs };
+};
+const letters = (x: number, n: number): [number, number, number, number][] => Array.from({ length: n }, (_, k) => [x + k * 30, 100, 24, 40]);
+
+test('signos invertidos por su forma: «¡» en cursiva con el punto desplazado, y no «Í» ni «Ñ»', () => {
+  // ¡ (cuña de y=113 a 140, punto arriba a la derecha) + VAMOS
+  const l1 = line([0, 113, 14, 27], [12, 100, 8, 9], ...letters(40, 5));
+  const p1 = lineParts(l1, letterHeight([l1]), true);
+  assert.equal(p1.segments[0].kind, 'mark');
+  assert.equal(p1.segments[1].kind, 'text');
+  // Í y Ñ: el acento y la virgulilla quedan por encima de las mayúsculas, y la letra es entera.
+  const l2 = line(...letters(0, 2), [64, 88, 8, 9], [60, 100, 12, 40], [100, 88, 20, 7], [100, 100, 24, 40]);
+  assert.ok(lineParts(l2, letterHeight([l2]), true).segments.every((s) => s.kind === 'text'));
+  // «Í» achatada dentro de una palabra (IRONÍA): pegada a la letra anterior, no es un signo.
+  const l3 = line(...letters(0, 4), [123, 100, 8, 9], [122, 113, 12, 27], ...letters(140, 1));
+  assert.ok(lineParts(l3, letterHeight([l3]), true).segments.every((s) => s.kind === 'text'));
+  // En inglés no se buscan.
+  assert.ok(lineParts(l1, letterHeight([l1]), false).segments.every((s) => s.kind === 'text'));
+});
+
+test('guion de final de línea por su forma: la palabra se une; tras «?», el guion se queda', () => {
+  const l = line(...letters(0, 3), [95, 118, 16, 5]);
+  const p = lineParts(l, letterHeight([l]), true);
+  assert.ok(p.hyphen);
+  const last = p.segments.at(-1)!;
+  assert.ok(last.kind === 'text' && last.x1 < 95, 'el guion no entra en el recorte');
+  // Los puntos suspensivos no son un guion.
+  assert.ok(!lineParts(line(...letters(0, 3), [95, 132, 6, 6]), 40, true).hyphen);
+  assert.equal(joinLines([{ text: 'ESTO VA A CAM', hyphen: true }, { text: 'BIAR.' }]), 'ESTO VA A CAMBIAR.');
+  assert.equal(joinLines([{ text: '¿VERDAD?', hyphen: true }, { text: 'HABÍA' }]), '¿VERDAD?- HABÍA');
+});
+
+test('ortografía: signos de apertura que faltan o se leyeron como «i»', () => {
+  assert.equal(fixInvertedMarks('iVAMOS A LA CIUDAD VIEJA!').text, '¡VAMOS A LA CIUDAD VIEJA!');
+  assert.equal(fixInvertedMarks('¿EN UN PARQUE? NO ME JODAS!').text, '¿EN UN PARQUE? ¡NO ME JODAS!');
+  assert.equal(fixInvertedMarks('ESO DICEN.. A QUE SÍ?').text, 'ESO DICEN.. ¿A QUE SÍ?');
+  assert.equal(fixInvertedMarks('¡OYE... ESPERA!').text, '¡OYE... ESPERA!');
+  assert.equal(fixInvertedMarks('¿DE VERDAD?!').text, '¿DE VERDAD?!');
+  assert.equal(fixInvertedMarks('YA, TIENES RAZÓN.').changed, false);
+});

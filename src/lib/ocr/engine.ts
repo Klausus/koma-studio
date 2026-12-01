@@ -2,8 +2,8 @@
 // la página, se buscan sus líneas, se lee cada una con el modelo del alfabeto y se une el texto.
 import type { InferenceSession } from 'ort-wasm';
 import type { InputFile, Shape } from 'koma-js';
-import { ctcDecode, joinLines, keepLine, textLines } from './lines.ts';
-import { lineTensor, normalizeCase, prepareRegion, shapeBox, type Rgba } from './region.ts';
+import { ctcDecode } from './lines.ts';
+import { readRegion, type Rgba } from './region.ts';
 import { readOcrFile } from './install.svelte.ts';
 import { ORT_VERSION, type OcrPack } from './packs.ts';
 
@@ -59,39 +59,17 @@ export async function loadPage(file: InputFile): Promise<Rgba> {
   return { width: img.width, height: img.height, data: img.data };
 }
 
-/** Recorte de una zona de la página. */
-function cropOf(page: Rgba, box: { x: number; y: number; w: number; h: number }): Rgba {
-  const data = new Uint8ClampedArray(box.w * box.h * 4);
-  for (let y = 0; y < box.h; y++) {
-    const from = ((box.y + y) * page.width + box.x) * 4;
-    data.set(page.data.subarray(from, from + box.w * 4), y * box.w * 4);
-  }
-  return { width: box.w, height: box.h, data };
-}
-
 export interface OcrResult { text: string; confidence: number }
 
 /** Lee el texto de una región de la página. */
 export async function recognize(page: Rgba, shape: Shape, pack: OcrPack, lang?: string): Promise<OcrResult> {
   const { session, chars, ort } = await model(pack);
-  const box = shapeBox(shape, page.width, page.height);
-  if (box.w < 4 || box.h < 4) return { text: '', confidence: 0 };
-  const region = prepareRegion(cropOf(page, box), box, shape, page.width, page.height);
-  const lines = textLines(region.gray, region.mask);
-  const read: OcrResult[] = [];
-  for (const l of lines) {
-    const t = lineTensor(region.rgba, l.x0, l.y0, l.x1 - l.x0 + 1, l.y1 - l.y0 + 1);
+  return readRegion(page, shape, async (t) => {
     const out = await session.run({ [session.inputNames[0]]: new ort.Tensor('float32', t.data, [1, 3, 48, t.width]) });
     const o = out[session.outputNames[0]];
     const [, steps, classes] = o.dims as number[];
     // El modelo añade el espacio al final del diccionario (y el vacío del CTC al principio).
     const dict = classes === chars.length + 2 ? [...chars, ' '] : chars;
-    read.push(ctcDecode(o.data as Float32Array, steps, classes, dict));
-  }
-  const kept = read.filter(keepLine);
-  const text = normalizeCase(joinLines(kept.map((r) => r.text)), lang);
-  const confidence = kept.length ? kept.reduce((a, r) => a + r.confidence * r.text.length, 0) / Math.max(1, kept.reduce((a, r) => a + r.text.length, 0)) : 0;
-  return { text, confidence };
+    return ctcDecode(o.data as Float32Array, steps, classes, dict);
+  }, lang);
 }
-
-

@@ -1,6 +1,8 @@
 // Preparación de una región para el OCR, sin dependencias del navegador (se prueba en Node): recorte
 // con lo de fuera de la forma en blanco, máscara, grises y el tensor de cada línea para PP-OCRv5.
 import type { Shape } from 'koma-js';
+import { joinLines, keepLine, letterHeight, lineParts, textLines } from './lines.ts';
+import { fixInvertedMarks, usesInvertedMarks } from './orthography.ts';
 
 export interface Rgba { width: number; height: number; data: Uint8Array | Uint8ClampedArray }
 
@@ -82,4 +84,67 @@ export function normalizeCase(text: string, lang?: string): string {
   const letters = [...text].filter((c) => c.toLowerCase() !== c.toUpperCase());
   const upper = letters.filter((c) => c === c.toUpperCase()).length;
   return letters.length >= 4 && upper / letters.length >= 0.7 ? text.toLocaleUpperCase(lang) : text;
+}
+
+export interface ReadResult { text: string; confidence: number }
+/** Ejecuta el modelo sobre el tensor de una línea (o de un trozo). */
+export type LineReader = (tensor: { data: Float32Array; width: number }) => Promise<ReadResult>;
+
+/** Recorte de una zona de la página. */
+export function cropOf(page: Rgba, box: { x: number; y: number; w: number; h: number }): Rgba {
+  const data = new Uint8ClampedArray(box.w * box.h * 4);
+  for (let y = 0; y < box.h; y++) {
+    const from = ((box.y + y) * page.width + box.x) * 4;
+    data.set(page.data.subarray(from, from + box.w * 4), y * box.w * 4);
+  }
+  return { width: box.w, height: box.h, data };
+}
+
+/**
+ * Lee el texto de una región de la página: busca sus líneas, las parte por los signos que se
+ * reconocen por su forma (¡ ¿ y el guion final), lee cada trozo con el modelo y une el texto.
+ * La misma función sirve en el navegador y en Node: solo cambia cómo se ejecuta el modelo.
+ */
+export async function readRegion(page: Rgba, shape: Shape, read: LineReader, lang?: string): Promise<ReadResult> {
+  const box = shapeBox(shape, page.width, page.height);
+  if (box.w < 4 || box.h < 4) return { text: '', confidence: 0 };
+  const region = prepareRegion(cropOf(page, box), box, shape, page.width, page.height);
+  const spanish = usesInvertedMarks(lang);
+  const lines = textLines(region.gray, region.mask);
+  const H = letterHeight(lines);
+  // Los signos vistos por su forma se anotan con un marcador y se deciden al final (¡ o ¿) por el
+  // signo de cierre que viene después.
+  const MARK = '\u0001';
+  const guesses: ('¡' | '¿')[] = [];
+  const out: { text: string; confidence: number; hyphen: boolean }[] = [];
+  for (const line of lines) {
+    const parts = lineParts(line, H, spanish);
+    let text = '', conf = 0, chars = 0;
+    for (const seg of parts.segments) {
+      if (seg.kind === 'mark') { text += (text && !text.endsWith(' ') ? ' ' : '') + MARK; guesses.push(seg.guess); continue; }
+      const r = await read(lineTensor(region.rgba, seg.x0, line.y0, seg.x1 - seg.x0 + 1, line.y1 - line.y0 + 1));
+      const t = r.text.trim();
+      if (!t) continue;
+      text += (text && !text.endsWith(MARK) ? ' ' : '') + t;
+      conf += r.confidence * t.length; chars += t.length;
+    }
+    const r = { text, confidence: chars ? conf / chars : text.includes(MARK) ? 1 : 0 };
+    if (keepLine({ text: text.replaceAll(MARK, '¡'), confidence: r.confidence })) out.push({ ...r, hyphen: parts.hyphen });
+  }
+  let text = joinLines(out);
+  let k = 0;
+  text = text.replace(new RegExp(MARK, 'g'), (_, at: number) => {
+    const close = /[!?]/.exec(text.slice(at))?.[0];
+    const g = guesses[k++] ?? '¡';
+    return close === '!' ? '¡' : close === '?' ? '¿' : g;
+  });
+  let confidence = out.length ? out.reduce((a, r) => a + r.confidence * r.text.length, 0) / Math.max(1, out.reduce((a, r) => a + r.text.length, 0)) : 0;
+  if (spanish) {
+    // Antes de pasar a mayúsculas: una «i» minúscula al principio de una frase es «¡» mal leído.
+    const fixed = fixInvertedMarks(text);
+    // Un signo añadido por ortografía y no visto en la imagen: mejor que alguien lo revise.
+    if (fixed.changed) { text = fixed.text; confidence = Math.min(confidence, 0.79); }
+  }
+  text = normalizeCase(text, lang);
+  return { text, confidence };
 }
