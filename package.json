@@ -7,17 +7,21 @@
   "author": "Klausus <koma@klausus.dev>",
   "type": "module",
   "scripts": {
+    "predev": "npm run ocr:assets",
     "dev": "vite",
+    "prebuild": "npm run ocr:assets",
     "build": "vite build",
     "preview": "vite preview",
     "check": "svelte-check --tsconfig ./tsconfig.json",
-    "test": "node --test \"test/**/*.test.ts\""
+    "test": "node --test \"test/**/*.test.ts\"",
+    "ocr:assets": "node scripts/ocr-assets.ts"
   },
   "dependencies": {
     "ajv": "^8.20.0",
     "ajv-formats": "^3.0.1",
     "image-size": "^2.3.0",
-    "koma-js": "file:../koma-js"
+    "koma-js": "file:../koma-js",
+    "onnxruntime-web": "^1.31.1"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "7.3.1",

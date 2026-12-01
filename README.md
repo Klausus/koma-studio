@@ -30,6 +30,17 @@ Primera versión en desarrollo (Fase 3 de la [hoja de ruta](https://github.com/K
   - Se hace una copia local para recuperar el trabajo si se cierra la pestaña.
   - Deshacer y rehacer funcionan en todo.
 
+## Reconocimiento de texto (OCR)
+
+Lee el texto de los bocadillos y lo escribe en la transcripción. Funciona en tu equipo con [PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR) (modelos PP-OCRv5 de reconocimiento, versión ONNX oficial de PaddlePaddle) sobre [ONNX Runtime Web](https://onnxruntime.ai/). Las líneas de cada bocadillo las separa el propio editor.
+
+- **No va dentro de la aplicación.** El motor (15 MB) y cada idioma (8–17 MB) se instalan cuando hacen falta. Hay tres formas: desde la portada, que lo ofrece al empezar; desde el editor, al pulsar «Leer el texto»; o desde Ajustes, para elegir motor e idiomas. Se descargan de la propia aplicación y después funcionan sin conexión.
+- **Idiomas:** alfabeto latino (español, inglés, francés…), chino y japonés horizontal, coreano y cirílico. El japonés vertical del manga llegará con manga-ocr, como descarga voluntaria de la aplicación de escritorio.
+- **Revisión:** los textos leídos con poca seguridad se marcan como «Revisar».
+- **Herramienta anotada:** queda en la transcripción (`source.tool`).
+
+`npm run ocr:assets` prepara el motor y los modelos en `public/ocr/`: los modelos se descargan fijados por commit y se comprueba su huella SHA-256. Lo hacen solos `npm run dev` y `npm run build`.
+
 ## Aplicación instalable (PWA)
 
 La versión compilada (`npm run build`) es una aplicación web instalable:
@@ -66,3 +77,5 @@ Svelte 5, Vite y TypeScript. Sin dependencias de interfaz ni fuentes descargadas
 ## Licencia
 
 MIT o Apache-2.0, a tu elección.
+
+Para el OCR se distribuyen los modelos PP-OCRv5 de PaddlePaddle (Apache-2.0) y ONNX Runtime Web (MIT).

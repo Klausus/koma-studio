@@ -1,9 +1,21 @@
 <script lang="ts">
   import { install, pwa } from '../lib/pwa.svelte.ts';
-  let { error, onopen }: {
+  import { installPacks, missingFor, ocr } from '../lib/ocr/install.svelte.ts';
+  import { MODELS, modelFor, packSize, RUNTIME } from '../lib/ocr/packs.ts';
+  import { mb } from '../lib/ocr/format.ts';
+  let { error, onopen, onsettings }: {
     error?: string;
+    onsettings: () => void;
     onopen: (files: File[], folders: { name: string; entries: { path: string; file: File }[] }[]) => void;
   } = $props();
+
+  // Ofrecer el OCR al empezar (una vez): el idioma del navegador o, si no hay modelo, el latino.
+  const suggested = modelFor(navigator.language) ?? MODELS[0];
+  const offerSize = $derived(missingFor(suggested.langs[0]).reduce((n, p) => n + packSize(p), 0));
+  let dismissed = $state((() => { try { return localStorage.getItem('koma.ocr.offer') === 'no'; } catch { return false; } })());
+  function notNow() { dismissed = true; try { localStorage.setItem('koma.ocr.offer', 'no'); } catch { /* sin almacenamiento */ } }
+  // Se ofrece mientras falte algo de lo propuesto (y sigue a la vista mientras se instala).
+  const showOffer = $derived(ocr.checked && !dismissed && (!!ocr.busy || (!ocr.installed[RUNTIME.id] && missingFor(suggested.langs[0]).length > 0)));
 
   let fileInput: HTMLInputElement;
   let folderInput: HTMLInputElement;
@@ -25,10 +37,11 @@
 <main class="home">
   <header class="brand appear">
     <div class="logo" aria-hidden="true">コ</div>
-    <div>
+    <div class="grow">
       <h1>Koma Studio</h1>
       <p class="muted">Prepara tus cómics, mangas y webtoons para leerlos viñeta a viñeta, en tu idioma.</p>
     </div>
+    <button class="btn ghost small gear" onclick={onsettings} title="Ajustes: OCR e instalación" aria-label="Ajustes">⚙ Ajustes</button>
   </header>
 
   {#if error}
@@ -56,6 +69,23 @@
     <input bind:this={folderInput} type="file" webkitdirectory onchange={pickedFolder} hidden />
   </section>
 
+  {#if showOffer}
+    <div class="offer card appear">
+      <div class="grow">
+        <strong>Leer el texto de los bocadillos (OCR)</strong>
+        <p class="small muted">Transcribe solo los bocadillos detectados. Se instala una vez ({suggested.label.toLowerCase()}: {mb(offerSize)}), funciona en tu equipo y sin conexión.</p>
+        {#if ocr.busy}
+          <div class="track" role="status" aria-label="Instalando"><div class="fill" style:width="{(ocr.busy.done / ocr.busy.total) * 100}%"></div></div>
+        {/if}
+      </div>
+      <div class="offer-actions">
+        <button class="btn small primary" disabled={!!ocr.busy} onclick={() => installPacks(missingFor(suggested.langs[0])).catch(() => {})}>{ocr.busy ? `${mb(ocr.busy.done)}…` : 'Instalar'}</button>
+        <button class="btn small ghost" disabled={!!ocr.busy} onclick={onsettings}>Elegir idiomas…</button>
+        <button class="btn small ghost" disabled={!!ocr.busy} onclick={notNow}>Ahora no</button>
+      </div>
+    </div>
+  {/if}
+
   {#if pwa.installable}
     <div class="install card appear">
       <img src="./icon.svg" alt="" width="40" height="40" />
@@ -81,6 +111,13 @@
   .art { width: 120px; color: var(--ink-3); margin-bottom: 8px; }
   .actions { display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; margin-top: 12px; }
   .formats { margin-top: 8px; letter-spacing: 0.02em; }
+  .grow { flex: 1; min-width: 0; }
+  .gear { align-self: flex-start; }
+  .offer { display: flex; align-items: center; gap: 14px; padding: 14px 16px; box-shadow: none; border-color: var(--info); }
+  .offer p { margin: 2px 0 0; }
+  .offer-actions { display: flex; flex-direction: column; gap: 4px; }
+  .track { height: 6px; margin-top: 8px; border-radius: 999px; background: var(--surface-2); overflow: hidden; }
+  .fill { height: 100%; background: var(--info); transition: width var(--t); }
   .install { display: flex; align-items: center; gap: 14px; padding: 14px 16px; box-shadow: none; }
   .install img { border-radius: 10px; flex: none; }
   .install div { flex: 1; }

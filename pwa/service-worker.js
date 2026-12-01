@@ -2,6 +2,8 @@
 // compilar, con la lista exacta de ficheros y una versión: si cambia algo, cambia este fichero y el
 // navegador instala la versión nueva, que espera a que el usuario pulse «Actualizar».
 // Los cómics no pasan por aquí: se leen del disco con la API de ficheros y nunca se descargan.
+// El motor y los modelos de OCR (ocr/) no se guardan al instalar: la aplicación los instala aparte
+// cuando hacen falta, en su propia caché, y desde ahí se sirven igual (caches.match mira en todas).
 const VERSION = '__VERSION__';
 const ASSETS = __ASSETS__;
 const CACHE = `koma-studio-${VERSION}`;

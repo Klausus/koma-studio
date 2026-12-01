@@ -2,7 +2,7 @@
   import type { EditorState } from '../../lib/editor.svelte.ts';
   import { COMMON_LANGS, langName } from '../../lib/labels.ts';
 
-  let { ed, onclose }: { ed: EditorState; onclose: () => void } = $props();
+  let { ed, onclose, preset }: { ed: EditorState; onclose: () => void; preset?: 'image' } = $props();
 
   const SOURCES = [
     { id: 'original', label: 'Original', hint: 'El texto de creación, en su idioma' },
@@ -12,10 +12,11 @@
 
   const hasImage = $derived(ed.refs.some((r) => r.lettering === 'image'));
   // svelte-ignore state_referenced_locally
-  let adding = $state(!ed.refs.length);
+  let adding = $state(!ed.refs.length || preset === 'image');
   let newLang = $state(navigator.language || 'es-ES');
   let newLabel = $state('');
-  let newKind = $state<'text' | 'image'>('text');
+  // svelte-ignore state_referenced_locally
+  let newKind = $state<'text' | 'image'>(preset === 'image' ? 'image' : 'text');
 
   function add() {
     if (!newLang.trim()) return;

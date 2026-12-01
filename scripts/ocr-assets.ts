@@ -1,0 +1,56 @@
+// Prepara en public/ocr/ lo que la aplicación ofrece instalar para el OCR: el motor de ONNX Runtime
+// (de node_modules) y los modelos PP-OCRv5 oficiales de PaddlePaddle (de Hugging Face, fijados por
+// commit y comprobados por su huella SHA-256), con su diccionario de caracteres en chars.json.
+// Lo que ya está y coincide no se vuelve a descargar. public/ocr/ no se versiona.
+import { createHash } from 'node:crypto';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { MODELS, RUNTIME } from '../src/lib/ocr/packs.ts';
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+const pub = (p: string) => join(root, 'public', p);
+const sha256 = (b: Uint8Array) => createHash('sha256').update(b).digest('hex');
+
+// Motor
+for (const f of RUNTIME.files) {
+  const from = join(root, 'node_modules/onnxruntime-web/dist', f.path.split('/').pop()!);
+  mkdirSync(dirname(pub(f.path)), { recursive: true });
+  copyFileSync(from, pub(f.path));
+}
+
+/** Lista YAML de caracteres (`character_dict:` en inference.yml), sin depender de un parser YAML. */
+function parseDict(yml: string): string[] {
+  const lines = yml.split('\n');
+  const start = lines.findIndex((l) => /^\s*character_dict:\s*$/.test(l));
+  if (start < 0) throw new Error('inference.yml sin character_dict');
+  const out: string[] = [];
+  for (const l of lines.slice(start + 1)) {
+    const m = /^\s*- (.*)$/.exec(l);
+    if (!m) { if (l.trim() === '') continue; break; }
+    let v = m[1];
+    if (v.startsWith("'") && v.endsWith("'") && v.length >= 2) v = v.slice(1, -1).replace(/''/g, "'");
+    else if (v.startsWith('"') && v.endsWith('"')) v = JSON.parse(v);
+    out.push(v);
+  }
+  return out;
+}
+
+for (const m of MODELS) {
+  const s = m.source!;
+  const onnx = pub(`ocr/${m.id}/model.onnx`), chars = pub(`ocr/${m.id}/chars.json`);
+  mkdirSync(dirname(onnx), { recursive: true });
+  const base = `https://huggingface.co/${s.repo}/resolve/${s.revision}`;
+  if (!existsSync(onnx) || sha256(readFileSync(onnx)) !== s.sha256) {
+    process.stdout.write(`OCR: descargando ${m.label} (${(m.files[0].size / 1e6).toFixed(1)} MB)… `);
+    const bytes = new Uint8Array(await (await fetch(`${base}/inference.onnx`)).arrayBuffer());
+    if (sha256(bytes) !== s.sha256) throw new Error(`${m.id}: la huella del modelo no coincide`);
+    writeFileSync(onnx, bytes);
+    console.log('ok');
+  }
+  if (!existsSync(chars)) {
+    const dict = parseDict(await (await fetch(`${base}/inference.yml`)).text());
+    writeFileSync(chars, JSON.stringify({ model: s.repo, revision: s.revision, chars: dict }));
+  }
+}
+console.log('OCR: motor y modelos listos en public/ocr/');

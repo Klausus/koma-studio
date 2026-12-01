@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { readdirSync, readFileSync } from 'node:fs';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { defineConfig, type Plugin } from 'vite';
@@ -19,7 +19,8 @@ function serviceWorker(): Plugin {
       const built = Object.values(bundle)
         .filter((f) => !f.fileName.endsWith('.map'))
         .map((f) => ({ name: f.fileName, data: f.type === 'chunk' ? f.code : f.source }));
-      const pub = readdirSync(here('./public')).filter((n) => !n.startsWith('.'));
+      // public/ocr/ (motor y modelos de OCR) no se guarda al instalar la aplicación: se instala aparte.
+      const pub = readdirSync(here('./public')).filter((n) => !n.startsWith('.') && statSync(here(`./public/${n}`)).isFile());
       const template = readFileSync(here('./pwa/service-worker.js'), 'utf8');
       const hash = createHash('sha256').update(template);
       for (const f of built) hash.update(f.name).update(typeof f.data === 'string' ? f.data : Buffer.from(f.data));
@@ -52,6 +53,8 @@ export default defineConfig({
       'ajv-formats': here('./node_modules/ajv-formats'),
       'ajv': here('./node_modules/ajv'),
       'image-size': here('./node_modules/image-size'),
+      // ONNX Runtime sin el motor incrustado: lo carga de ocr/ort/, que se instala aparte.
+      'ort-wasm': here('./node_modules/onnxruntime-web/dist/ort.wasm.min.mjs'),
     },
   },
   optimizeDeps: { include: ['ajv/dist/2020.js', 'ajv-formats', 'image-size'], exclude: ['koma-js'] },

@@ -79,6 +79,8 @@ export class EditorState {
   toast = $state<{ text: string; undo?: boolean }>();
   /** Región recién dibujada: la lista pone el cursor en su texto. */
   focusText = $state<string>();
+  /** Textos leídos por el OCR con poca seguridad: se marcan para revisarlos (no se guarda). */
+  review = $state<Record<string, boolean>>({});
   private undoStack: Step[] = $state([]);
   private redoStack: Step[] = $state([]);
   private pending?: { label: string; before: Map<number, PageState>; global?: GlobalState; merge?: string };
@@ -459,12 +461,31 @@ export class EditorState {
   /** Escribe el texto de una región en la traducción activa (se junta en un paso mientras se escribe). */
   setText(id: string, value: string, tr = this.active) {
     if (!tr) return;
+    if (this.review[id]) delete this.review[id];
     const f = this.ensureFile(tr);
     if (!f) return;
     this.change('escribir texto', () => {
       const file = this.files[tr];
       if (value) file.texts[id] = value; else delete file.texts[id];
     }, this.current, `text:${tr}:${id}`);
+  }
+
+  /**
+   * Textos leídos por el OCR en la transcripción `tr`, de varias páginas: un solo paso del historial.
+   * Anota la herramienta en `source.tool` si no había ninguna (spec §5: el OCR usado con `original`).
+   */
+  applyOcr(results: Map<number, Record<string, string>>, tr: string, tool: string, low: string[], label = 'leer el texto (OCR)') {
+    if (!results.size) return 0;
+    this.ensureFile(tr);
+    this.beginGlobal(label);
+    for (const page of results.keys()) this.begin(label, page);
+    const f = this.files[tr];
+    let n = 0;
+    for (const texts of results.values()) for (const [id, text] of Object.entries(texts)) { if (text) { f.texts[id] = text; n++; } }
+    if (n && !f.source?.tool) f.source = { ...(f.source ?? { type: 'original' }), tool };
+    this.commit();
+    for (const id of low) this.review[id] = true;
+    return n;
   }
 
   // --- Traducciones ---------------------------------------------------------------------------

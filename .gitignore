@@ -4,3 +4,6 @@ dist/
 .DS_Store
 .vscode/
 .idea/
+
+# OCR: lo prepara scripts/ocr-assets.ts (modelos descargados y motor de node_modules)
+public/ocr/

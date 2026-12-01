@@ -3,7 +3,14 @@
   import { kindName, TEXT_KINDS, translationName } from '../../lib/labels.ts';
   import ShapeControls from './ShapeControls.svelte';
 
-  let { ed, busy, onlangs, ondetect, ondetectall }: { ed: EditorState; busy: boolean; onlangs: () => void; ondetect: () => void; ondetectall: () => void } = $props();
+  let { ed, busy, onlangs, ondetect, ondetectall, onocr }: {
+    ed: EditorState; busy: boolean; onlangs: () => void; ondetect: () => void; ondetectall: () => void;
+    onocr: (scope: 'region' | 'page' | 'all', id?: string) => void;
+  } = $props();
+  /** La transcripción (texto rotulado en la imagen): es donde escribe el OCR. */
+  const transcription = $derived(ed.refs.find((r) => r.lettering === 'image'));
+  const unread = $derived(ed.texts.filter((t) => !(transcription && ed.files[transcription.id]?.texts[t.id])).length);
+  const unreadAll = $derived(ed.doc.pages.reduce((n, p) => n + (p.texts ?? []).filter((t) => !(transcription && ed.files[transcription.id]?.texts[t.id])).length, 0));
   const empty = $derived(ed.doc.pages.filter((p) => !p.texts?.length).length);
 
   const sel = $derived(ed.layer === 'texts' ? ed.texts.find((t) => t.id === ed.selected) : undefined);
@@ -45,6 +52,13 @@
       {/if}
     </span>
   </header>
+
+  {#if ed.texts.length}
+    <button class="btn small ocr" disabled={busy || (!!transcription && !unread)} onclick={() => onocr('page')}
+      title="Reconoce el texto de la imagen (OCR) y lo escribe en la transcripción">
+      🔤 {transcription && !unread ? 'Texto leído en esta página' : `Leer el texto${unread && unread < ed.texts.length ? ` (${unread} sin leer)` : ''}`}
+    </button>
+  {/if}
 
   {#if ed.refs.length}
     <label class="small muted lang-label" for="tr-active">Escribes en</label>
@@ -113,7 +127,9 @@
               ondragstart={(e) => { dragId = t.id; e.dataTransfer?.setData('text/plain', t.id); }} ondragend={() => (dragId = undefined)}
               onclick={() => (ed.selected = t.id)}>{i + 1}</button>
             <span class="kind small">{kindName(t.kind)}</span>
+            {#if ed.review[t.id]}<span class="review small" title="El OCR no está seguro de este texto: revísalo">Revisar</span>{/if}
             <span class="actions">
+              <button class="mini" aria-label="Leer el texto de la imagen" title="Leer el texto de la imagen (OCR)" disabled={busy} onclick={() => onocr('region', t.id)}>🔤</button>
               <button class="mini" aria-label="Antes" title="Antes ([)" disabled={i === 0} onclick={() => ed.move(t.id, i - 1)}>↑</button>
               <button class="mini" aria-label="Después" title="Después (])" disabled={i === ed.texts.length - 1} onclick={() => ed.move(t.id, i + 1)}>↓</button>
               <button class="mini danger" aria-label="Borrar" title="Borrar (Supr)" onclick={() => { ed.selected = t.id; ed.remove(t.id); }}>✕</button>
@@ -136,9 +152,14 @@
     </div>
   {/if}
 
-  {#if empty > 0}
+  {#if empty > 0 || unreadAll > 0}
     <footer>
-      <button class="btn small" disabled={busy} onclick={ondetectall}>Detectar bocadillos en {empty === 1 ? 'la página sin textos' : `${empty} páginas sin textos`}</button>
+      {#if empty > 0}
+        <button class="btn small" disabled={busy} onclick={ondetectall}>Detectar bocadillos en {empty === 1 ? 'la página sin textos' : `${empty} páginas sin textos`}</button>
+      {/if}
+      {#if unreadAll > 0}
+        <button class="btn small" disabled={busy} onclick={() => onocr('all')}>Leer el texto de {unreadAll === 1 ? 'la región sin leer' : `las ${unreadAll} regiones sin leer`}</button>
+      {/if}
     </footer>
   {/if}
 </section>
@@ -181,6 +202,8 @@
   .empty p { margin: 0; }
   .empty .btn { justify-self: start; }
   .btn.text { background: var(--info); }
-  footer { padding-top: 6px; border-top: 1px solid var(--line); }
+  footer { padding-top: 6px; border-top: 1px solid var(--line); display: grid; gap: 6px; justify-items: start; }
+  .ocr { justify-self: stretch; }
+  .review { padding: 0 8px; border-radius: 999px; background: color-mix(in srgb, #d08a12 18%, transparent); color: #9a6408; font-weight: 700; }
   kbd { padding: 0 5px; border: 1px solid var(--line); border-radius: 4px; font: 600 12px var(--font); background: var(--surface); }
 </style>

@@ -35,6 +35,11 @@ jobs:
       - name: Dependencias del editor
         run: npm ci
         working-directory: koma-studio
+      # Motor y modelos de OCR (los prepara npm run build): se guardan entre ejecuciones.
+      - uses: actions/cache@v4
+        with:
+          path: koma-studio/public/ocr
+          key: ocr-${{ hashFiles('koma-studio/src/lib/ocr/packs.ts', 'koma-studio/package-lock.json') }}
       - name: Tipos y accesibilidad (svelte-check)
         run: npm run check
         working-directory: koma-studio

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte';
-  import type { DetectedBubble, Manifest, Panel } from 'koma-js';
+  import type { DetectedBubble, Manifest, Panel, TextRegion } from 'koma-js';
   import type { Opened } from '../lib/open.ts';
   import { EditorState, fingerprint } from '../lib/editor.svelte.ts';
   import { detectPage, detectStrip, detectTexts } from '../lib/detect.ts';
@@ -11,6 +11,10 @@
   import PanelList from './editor/PanelList.svelte';
   import TextList from './editor/TextList.svelte';
   import LangsDialog from './editor/LangsDialog.svelte';
+  import OcrInstallDialog from './editor/OcrInstallDialog.svelte';
+  import { missingFor, ocr, refreshOcr } from '../lib/ocr/install.svelte.ts';
+  import { modelFor, type OcrPack } from '../lib/ocr/packs.ts';
+  import { loadPage, recognize, toolName } from '../lib/ocr/engine.ts';
   import Problems from './editor/Problems.svelte';
   import SaveDialog from './editor/SaveDialog.svelte';
   import Reader from './reader/Reader.svelte';
@@ -19,9 +23,9 @@
   import { canPickFolder, hasFile, pickFolder, pickTarget, saveCbz, saveSidecarSet, sidecarSet, suggestedName, type SaveKind, type Target } from '../lib/save.ts';
   import { dropRecovery, saveRecovery } from '../lib/recovery.ts';
 
-  let { opened, manifest, extra, session, onwizard, onclose }: {
+  let { opened, manifest, extra, session, onwizard, onclose, onsettings }: {
     opened: Opened; manifest: Manifest; extra: { name: string; data: unknown }[]; session: Session;
-    onwizard: (doc: Manifest, extra: { name: string; data: unknown }[]) => void; onclose: () => void;
+    onwizard: (doc: Manifest, extra: { name: string; data: unknown }[]) => void; onclose: () => void; onsettings: () => void;
   } = $props();
 
   // El editor trabaja sobre su propia copia; al volver al asistente se la devuelve a la app.
@@ -154,7 +158,7 @@
   }
 
   // --- Detección automática --------------------------------------------------------------------
-  let job = $state<{ label: string; done: number; total: number; ctrl: AbortController }>();
+  let job = $state<{ label: string; done: number; total: number; ctrl: AbortController; title?: string }>();
 
   async function run(label: string, indexes: number[], work: (signal: AbortSignal, found: Map<number, Panel[]>) => Promise<void>) {
     if (job || !indexes.length) return;
@@ -209,6 +213,80 @@
     else if (cancelled) ed.toast = { text: 'Detección cancelada' };
     else ed.toast = { text: found.size ? 'Ya estaban todos: no hay bocadillos nuevos' : 'No se han encontrado bocadillos: dibújalos con R, E o P' };
   }
+  // --- OCR: leer el texto de las regiones ---------------------------------------------------------
+  let langsPreset = $state<'image'>();
+  function openLangs(preset?: 'image') { langsPreset = preset; langsOpen = true; }
+  let ocrInstall = $state<{ packs: OcrPack[]; lang: string; then: () => void }>();
+
+  /**
+   * Lee el texto de las imágenes y lo escribe en la transcripción (la traducción rotulada en la
+   * imagen): de una región, de las regiones sin texto de la página o de todo el cómic. Si falta el
+   * motor o el idioma, se ofrece instalarlo y se sigue.
+   */
+  async function readTexts(scope: 'region' | 'page' | 'all', id?: string) {
+    if (job) return;
+    const img = ed.refs.find((r) => r.lettering === 'image');
+    if (!img) {
+      ed.toast = { text: 'Indica antes en qué idioma está el texto de las imágenes' };
+      openLangs('image');
+      return;
+    }
+    const pack = modelFor(img.lang);
+    if (!pack) { ed.toast = { text: `Aún no hay OCR para ${langName(img.lang).toLowerCase()}` }; return; }
+    if (!ocr.checked) await refreshOcr();
+    const missing = missingFor(img.lang);
+    if (missing.length) { ocrInstall = { packs: missing, lang: img.lang, then: () => readTexts(scope, id) }; return; }
+
+    // Qué leer: la región pedida (aunque ya tenga texto) o las que no tienen transcripción.
+    const has = (tid: string) => !!ed.files[img.id]?.texts[tid];
+    const targets = new Map<number, { id: string; shape: TextRegion['shape'] }[]>();
+    if (scope === 'region' && id) {
+      const t = ed.texts.find((x) => x.id === id);
+      if (t) targets.set(ed.current, [t]);
+    } else {
+      const list = scope === 'page' ? [ed.current] : pages.map((_, i) => i);
+      for (const i of list) {
+        const ts = (pages[i].texts ?? []).filter((t) => !has(t.id));
+        if (ts.length) targets.set(i, ts);
+      }
+    }
+    const total = [...targets.values()].reduce((n, v) => n + v.length, 0);
+    if (!total) {
+      ed.toast = { text: ed.texts.length || scope === 'all' ? 'Todas las regiones ya tienen texto' : 'Esta página no tiene regiones de texto: detecta o dibuja los bocadillos' };
+      return;
+    }
+    const ctrl = new AbortController();
+    job = { label: 'leer el texto (OCR)', title: 'Leyendo el texto…', done: 0, total, ctrl };
+    const results = new Map<number, Record<string, string>>();
+    const low: string[] = [];
+    try {
+      for (const [i, ts] of targets) {
+        if (ctrl.signal.aborted) break;
+        const f = fileOf(i);
+        if (!f) continue;
+        const pixels = await loadPage(f);
+        const out: Record<string, string> = {};
+        for (const t of ts) {
+          if (ctrl.signal.aborted) break;
+          // Copia simple de la forma: leerla píxel a píxel a través del estado reactivo es muy lento.
+          const r = await recognize(pixels, $state.snapshot(t.shape) as TextRegion['shape'], pack, img.lang);
+          if (r.text) { out[t.id] = r.text; if (r.confidence < 0.8) low.push(t.id); }
+          if (job) job.done++;
+        }
+        if (Object.keys(out).length) results.set(i, out);
+      }
+    } catch (e) {
+      ed.toast = { text: `No se ha podido leer el texto: ${(e as Error).message}` };
+    }
+    const cancelled = ctrl.signal.aborted;
+    job = undefined;
+    const n = ed.applyOcr(results, img.id, toolName(pack), low);
+    // Se ve lo leído: la transcripción pasa a ser la que se edita.
+    if (n) ed.active = img.id;
+    if (n) ed.toast = { text: `${cancelled ? 'Lectura parada. ' : ''}${n} texto${n === 1 ? '' : 's'} leído${n === 1 ? '' : 's'}${low.length ? ` · ${low.length} para revisar` : ''}`, undo: true };
+    else if (!ed.toast) ed.toast = { text: cancelled ? 'Lectura cancelada' : 'No se ha podido leer texto en esas regiones' };
+  }
+
   const detectTextsHere = () => runTexts('detectar bocadillos', [ed.current]);
   const detectTextsEmpty = () => runTexts('detectar bocadillos en todas las páginas', pages.map((p, i) => (p.texts?.length ? -1 : i)).filter((i) => i >= 0));
 
@@ -257,7 +335,7 @@
   function onkeydown(e: KeyboardEvent) {
     const target = e.target as HTMLElement;
     if (target.closest('input, textarea, select, [contenteditable]')) return;
-    if (saveOpen || reading || langsOpen) return;
+    if (saveOpen || reading || langsOpen || ocrInstall) return;
     if (help) { if (e.key === 'Escape' || e.key === '?') { help = false; e.preventDefault(); } return; }
     if (canvas?.isDrafting() && ['Escape', 'Enter', 'Backspace'].includes(e.key)) return;
     const mod = e.metaKey || e.ctrlKey;
@@ -345,6 +423,7 @@
       {:else if session.saved}Sin cambios
       {/if}
     </span>
+    <button class="btn small ghost" onclick={onsettings} title="Ajustes: OCR e instalación" aria-label="Ajustes">⚙</button>
     <button class="btn small" onclick={() => onwizard(snapshot(), ed.extras())}>Revisar datos</button>
     <button class="btn small" onclick={read} title="Vista de lectura: comprobar el orden viñeta a viñeta (L)">▶ Leer</button>
     <button class="btn small primary" onclick={quickSave} disabled={!!saving} title="Guardar (Ctrl+S)">Guardar</button>
@@ -370,7 +449,7 @@
       <div class="job card appear" role="status">
         <div class="spinner" aria-hidden="true"></div>
         <div class="grow">
-          <strong class="small">Buscando {job.label.includes('bocadillos') ? 'bocadillos' : 'viñetas'}… {job.done} de {job.total}</strong>
+          <strong class="small">{job.title ?? `Buscando ${job.label.includes('bocadillos') ? 'bocadillos' : 'viñetas'}…`} {job.done} de {job.total}</strong>
           <div class="bar-track"><div class="bar-fill" style:width="{(job.done / job.total) * 100}%"></div></div>
         </div>
         <button class="btn small ghost" onclick={() => job?.ctrl.abort()}>Parar</button>
@@ -395,7 +474,7 @@
     {#if tab === 'panels'}
       <PanelList {ed} file={fileOf(ed.current)} busy={!!job} ondetect={detectHere} ondetectall={detectEmpty} />
     {:else if tab === 'texts'}
-      <TextList {ed} busy={!!job} onlangs={() => (langsOpen = true)} ondetect={detectTextsHere} ondetectall={detectTextsEmpty} />
+      <TextList {ed} busy={!!job} onlangs={() => openLangs()} ondetect={detectTextsHere} ondetectall={detectTextsEmpty} onocr={readTexts} />
     {:else}
       <Problems {issues} doc={ed.doc} ongo={goTo} />
     {/if}
@@ -424,7 +503,12 @@
 {/if}
 
 {#if langsOpen}
-  <LangsDialog {ed} onclose={() => (langsOpen = false)} />
+  <LangsDialog {ed} preset={langsPreset} onclose={() => (langsOpen = false)} />
+{/if}
+
+{#if ocrInstall}
+  <OcrInstallDialog packs={ocrInstall.packs} lang={ocrInstall.lang} onclose={() => (ocrInstall = undefined)}
+    ondone={() => { const then = ocrInstall?.then; ocrInstall = undefined; then?.(); }} />
 {/if}
 
 {#if help}
@@ -486,3 +570,4 @@
   kbd { padding: 1px 7px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 6px; font: 600 12px var(--font); background: var(--surface-2); white-space: nowrap; }
   @media (max-width: 900px) { .editor { grid-template-columns: 96px 1fr; } .side { display: none; } }
 </style>
+
