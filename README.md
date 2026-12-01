@@ -17,11 +17,29 @@ Primera versión en desarrollo (Fase 3 de la [hoja de ruta](https://github.com/K
   5. créditos y ficha: autoría, géneros, etiquetas y sinopsis.
 
   Cada dato dice de dónde salió ("De ComicInfo.xml", "Del nombre del archivo"…), todo se puede saltar y todo se puede cambiar después.
-- **Editor:** por ahora, miniaturas con los capítulos, la página y la ficha. Siguen las viñetas, los bocadillos, las traducciones y guardar.
+- **Viñetas:** detección automática en una página, en todas o en toda la tira de un webtoon. Además:
+  - dibujo y ajuste de rectángulos, elipses y polígonos, con cambio de forma y vértices;
+  - orden de lectura visible, que se cambia arrastrando o se calcula según el sentido de lectura.
+- **Textos:** detección automática de bocadillos y cartelas, y regiones dibujadas a mano. Además:
+  - cada región con su tipo, su viñeta, su fondo y su color;
+  - la transcripción del texto de las imágenes y las traducciones, con su procedencia;
+  - vista previa del rotulado.
+- **Vista de lectura:** recorre el cómic viñeta a viñeta o página a página, también en webtoon, con la traducción que se elija pintada encima.
+- **Guardar:** el CBZ completo (koma.json, traducciones, ComicInfo.xml coherente e imágenes sin recomprimir) o solo el manifiesto externo `.koma.json`.
+  - Se valida en vivo con el validador de referencia.
+  - Se hace una copia local para recuperar el trabajo si se cierra la pestaña.
+  - Deshacer y rehacer funcionan en todo.
 
 ## Desarrollo
 
-Necesita Node ≥ 22.12 y `koma-js` en la carpeta de al lado (`../koma-js`). El editor usa directamente su código TypeScript, así que los cambios en la librería se ven al momento.
+Necesita Node ≥ 22.12 y [koma-js](https://github.com/Klausus/koma-js) en la carpeta de al lado (`../koma-js`), con su submódulo de la especificación. El editor usa directamente el código TypeScript de koma-js, así que los cambios en la librería se ven al momento. La validación usa el validador de referencia que trae ese submódulo.
+
+```sh
+git clone https://github.com/Klausus/koma-js.git
+git -C koma-js submodule update --init
+git clone https://github.com/Klausus/koma-studio.git
+cd koma-studio
+```
 
 ```sh
 npm install
