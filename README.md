@@ -25,7 +25,7 @@ Primera versión en desarrollo (Fase 3 de la [hoja de ruta](https://github.com/K
   - la transcripción del texto de las imágenes y las traducciones, con su procedencia;
   - vista previa del rotulado.
 - **Vista de lectura:** recorre el cómic viñeta a viñeta o página a página, también en webtoon, con la traducción que se elija pintada encima.
-- **Guardar:** el CBZ completo (koma.json, traducciones, ComicInfo.xml coherente e imágenes sin recomprimir) o solo el manifiesto externo `.koma.json`.
+- **Guardar:** el CBZ completo (koma.json, traducciones, ComicInfo.xml coherente e imágenes sin recomprimir) o solo los datos junto al CBZ original: el manifiesto externo `.koma.json` y las traducciones nuevas o cambiadas como paquetes `.koma.<id>.json`. Para abrirlos, se eligen junto con el CBZ.
   - Se valida en vivo con el validador de referencia.
   - Se hace una copia local para recuperar el trabajo si se cierra la pestaña.
   - Deshacer y rehacer funcionan en todo.

@@ -1,11 +1,11 @@
 <script lang="ts">
   import type { Manifest } from 'koma-js';
   import type { Opened } from '../../lib/open.ts';
-  import { canWriteFiles, sidecarProblem, suggestedName, type SaveKind } from '../../lib/save.ts';
+  import { canPickFolder, canWriteFiles, sidecarProblem, sidecarSet, suggestedName, type SaveKind } from '../../lib/save.ts';
   import type { Issue } from '../../lib/validate.ts';
 
-  let { opened, doc, issues, initial = 'cbz', saving, error, onsave, onclose, onproblems }: {
-    opened: Opened; doc: Manifest; issues: Issue[]; initial?: SaveKind;
+  let { opened, doc, extras, issues, initial = 'cbz', saving, error, onsave, onclose, onproblems }: {
+    opened: Opened; doc: Manifest; extras: { name: string; data: unknown }[]; issues: Issue[]; initial?: SaveKind;
     saving?: { done: number; total: number }; error?: string;
     onsave: (kind: SaveKind) => void; onclose: () => void; onproblems: () => void;
   } = $props();
@@ -17,6 +17,9 @@
   const warnings = $derived(issues.length - errors);
   const direct = canWriteFiles();
   const cbzName = $derived(opened.cbzEntries ? opened.fileName : suggestedName(opened, 'cbz'));
+  /** Lo que se escribiría junto al CBZ: el manifiesto y los paquetes de traducción. */
+  const side = $derived(sidecarWhy ? undefined : sidecarSet(doc, extras, opened));
+  const folder = canPickFolder();
 
   function onkeydown(e: KeyboardEvent) {
     if (e.key === 'Escape' && !saving) { e.preventDefault(); e.stopPropagation(); onclose(); }
@@ -45,7 +48,7 @@
           {#if sidecarWhy}
             <span class="small muted">No disponible: {sidecarWhy}</span>
           {:else}
-            <span class="small muted">Un archivo pequeño para dejar junto a «{cbzName}», sin duplicar las imágenes. El CBZ no se modifica.</span>
+            <span class="small muted">Archivos pequeños para dejar junto a «{cbzName}», sin duplicar las imágenes. El CBZ no se modifica.{side && side.files.length > 1 ? ` Las traducciones nuevas o cambiadas van en su propio archivo.` : ''}</span>
           {/if}
         </span>
       </button>
@@ -67,8 +70,13 @@
     {/if}
 
     <p class="small muted where">
-      {#if kind === 'sidecar'}
-        Guárdalo en la misma carpeta que «{cbzName}» y con el nombre <b>{suggestedName(opened, 'sidecar')}</b>: así los lectores lo encuentran.
+      {#if kind === 'sidecar' && side}
+        {#if folder}
+          Elegirás la carpeta donde está «{cbzName}» y se guardará ahí:
+        {:else}
+          Se descargarán; ponlos junto a «{cbzName}» sin cambiarles el nombre, para que los lectores los encuentren:
+        {/if}
+        <span class="files">{#each side.files as f (f.name)}<code>{f.name}</code>{/each}</span>
       {:else if direct}
         Elegirás dónde guardarlo. Si eliges el mismo archivo que abriste, se sustituye solo cuando el nuevo está escrito entero.
       {:else}
@@ -111,6 +119,8 @@
   .status.error { background: var(--accent-soft); }
   .link { border: 0; background: none; padding: 0; color: inherit; font: inherit; font-size: 14px; font-weight: 700; text-decoration: underline; cursor: pointer; }
   .where { margin: 0; }
+  .files { display: grid; gap: 2px; margin-top: 6px; }
+  .files code { font-size: 12px; overflow-wrap: anywhere; }
   .err { margin: 0; color: var(--accent); font-weight: 600; }
   footer { display: flex; justify-content: flex-end; gap: 8px; }
   .progress { display: grid; gap: 6px; }

@@ -25,6 +25,8 @@ export interface Opened {
   extra: { name: string; data: unknown }[];
   /** Si se abrió un CBZ: sus entradas (para saber si vale un manifiesto externo junto a él). */
   cbzEntries?: string[];
+  /** Ficheros de traducción tal como están dentro del CBZ (para saber cuáles han cambiado). */
+  cbzTranslations?: Record<string, unknown>;
   warnings: string[];
   comicInfo?: ComicInfo;
 }
@@ -78,11 +80,14 @@ async function importFiles(files: InputFile[], extras: InputFile[], fileName: st
   return { result, origin: files.some((f) => f.name.toLowerCase() === 'comicinfo.xml') ? 'comicinfo' : 'images' };
 }
 
-async function finish(name: string, fileName: string, files: InputFile[], result: ImportResult, origin: Origin, cbzEntries?: string[]): Promise<Opened> {
+async function finish(name: string, fileName: string, files: InputFile[], result: ImportResult, origin: Origin, cbzEntries?: string[], cbzTranslations?: Record<string, unknown>): Promise<Opened> {
   const ciFile = files.find((f) => f.name.toLowerCase() === 'comicinfo.xml');
   const comicInfo = ciFile ? parseComicInfo(new TextDecoder().decode(await ciFile.read())) : undefined;
   const translations = (result.extra ?? []).map((e) => e.data as TranslationFile).filter((d) => d && typeof d === 'object' && 'texts' in d);
-  return { name, fileName, origin, isKoma: origin === 'koma', manifest: result.manifest, files: result.files, translations, extra: result.extra ?? [], cbzEntries, warnings: result.warnings, comicInfo };
+  return { name, fileName, origin, isKoma: origin === 'koma', manifest: result.manifest, files: result.files, translations, extra: result.extra ?? [], cbzEntries,
+    // De un CBZ Koma, sus traducciones son las de dentro (salvo que se diga otra cosa).
+    cbzTranslations: cbzTranslations ?? (cbzEntries && origin === 'koma' ? Object.fromEntries((result.extra ?? []).map((e) => [e.name, e.data])) : undefined),
+    warnings: result.warnings, comicInfo };
 }
 
 /** Abre un archivo suelto (y, opcionalmente, sus compañeros: el .mokuro o el JSON de PanelReader). */
@@ -103,11 +108,59 @@ export async function openFile(file: File, companions: File[] = []): Promise<Ope
   if (/\.(cbz|zip|epub|kepub|divina)$/.test(lower)) {
     const files = await zipFiles(file);
     const extras = companions.map((c) => fromFile(c.name, c));
+    // Datos externos junto al CBZ (spec §2.3): el manifiesto <nombre>.koma.json tiene prioridad.
+    if (/\.(cbz|zip)$/.test(lower)) {
+      const s = stem(name);
+      const side = extras.find((e) => e.name === `${s}.koma.json`) ?? (extras.filter((e) => /\.koma\.json$/i.test(e.name)).length === 1 ? extras.find((e) => /\.koma\.json$/i.test(e.name)) : undefined);
+      if (side) return openSidecar(name, files, side, extras.filter((e) => e !== side && /\.koma\.[^/]+\.json$/i.test(e.name)));
+    }
     const { result, origin } = await importFiles(files, extras, name);
     const cbz = /\.(cbz|zip)$/.test(lower) ? files.map((f) => f.name) : undefined;
     return finish(stem(name.replace(/\.kepub\.epub$/i, '.epub')), name, files, result, origin, cbz);
   }
   throw new OpenError(`No sé abrir «${name}». Prueba con un CBZ, un EPUB, un PDF o una carpeta de imágenes.`);
+}
+
+/**
+ * Un CBZ con su manifiesto externo y, opcionalmente, paquetes de traducción externos. Las
+ * traducciones internas se leen del CBZ; un paquete externo con el mismo id la sustituye, y uno con un
+ * id nuevo se añade como una traducción más (al guardar el CBZ completo, quedará dentro).
+ */
+async function openSidecar(name: string, files: InputFile[], side: InputFile, packages: InputFile[]): Promise<Opened> {
+  const manifest = await json(side) as Manifest;
+  const warnings: string[] = [`Datos externos: ${side.name}${packages.length ? ` y ${packages.length} traducción${packages.length === 1 ? '' : 'es'} aparte` : ''}.`];
+  const byName = new Map(files.map((f) => [f.name, f]));
+  const extra: { name: string; data: unknown }[] = [];
+  const internal: Record<string, unknown> = {};
+  for (const ref of manifest.translations ?? []) {
+    const f = ref.href ? byName.get(ref.href) : undefined;
+    if (!f) continue;
+    const data = await json(f);
+    internal[ref.href!] = data;
+    extra.push({ name: ref.href!, data });
+  }
+  const hrefs = new Set((manifest.translations ?? []).map((t) => t.href).filter(Boolean));
+  for (const p of packages) {
+    let data: TranslationFile;
+    try { data = await json(p); } catch { warnings.push(`«${p.name}» no es JSON válido: se ignora.`); continue; }
+    if (!data || typeof data !== 'object' || !data.id || !data.lang || !data.texts) { warnings.push(`«${p.name}» no es un fichero de traducción: se ignora.`); continue; }
+    manifest.translations ??= [];
+    let ref = manifest.translations.find((t) => t.id === data.id);
+    if (!ref) {
+      ref = { id: data.id, lang: data.lang, lettering: 'text', ...(data.label ? { label: data.label } : {}) };
+      manifest.translations.push(ref);
+    }
+    if (!ref.href) {
+      let href = `koma/${data.id}.json`, n = 2;
+      while (hrefs.has(href)) href = `koma/${data.id}-${n++}.json`;
+      hrefs.add(href);
+      ref.href = href;
+    }
+    const i = extra.findIndex((e) => e.name === ref!.href);
+    if (i >= 0) extra[i] = { name: ref.href, data }; else extra.push({ name: ref.href, data });
+  }
+  const rest = files.filter((f) => f.name !== 'koma.json' && !(f.name in internal));
+  return finish(stem(name), name, files, { manifest, files: rest, warnings, extra }, 'koma', files.map((f) => f.name), internal);
 }
 
 /** Abre una carpeta: lista de ficheros con su ruta relativa ("Tomo 1/001.png"). */

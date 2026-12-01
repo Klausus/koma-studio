@@ -16,7 +16,7 @@
   import Reader from './reader/Reader.svelte';
   import type { Session } from '../lib/session.svelte.ts';
   import { ValidationContext, type Issue } from '../lib/validate.ts';
-  import { pickTarget, saveCbz, saveSidecar, suggestedName, type SaveKind } from '../lib/save.ts';
+  import { canPickFolder, hasFile, pickFolder, pickTarget, saveCbz, saveSidecarSet, sidecarSet, suggestedName, type SaveKind, type Target } from '../lib/save.ts';
   import { dropRecovery, saveRecovery } from '../lib/recovery.ts';
 
   let { opened, manifest, extra, session, onwizard, onclose }: {
@@ -97,27 +97,46 @@
     if (saving) return;
     const issuesNow = vctx.check(snapshot(), ed.extras());
     issues = issuesNow;
-    if (session.target?.kind === 'file' && !issuesNow.some((i) => i.level === 'error')) save(session.kind, true);
+    const known = session.target?.kind === 'file' || session.target?.kind === 'dir';
+    if (known && !issuesNow.some((i) => i.level === 'error')) save(session.kind, true);
     else { saveError = undefined; saveOpen = true; }
   }
 
   async function save(kind: SaveKind, again = false) {
     saveError = undefined;
     const doc = snapshot();
+    const extras = ed.extras();
     try {
-      const target = again && session.target?.kind === 'file' ? session.target : await pickTarget(suggestedName(opened, kind), kind);
-      if (!target) return;
-      saving = { done: 0, total: kind === 'cbz' ? opened.files.length : 1 };
-      const extras = ed.extras();
-      if (kind === 'cbz') await saveCbz(doc, extras, opened, target, (done, total) => { saving = { done, total }; });
-      else await saveSidecar(doc, target);
+      let target: Target | undefined;
+      if (kind === 'cbz') {
+        target = again && session.target?.kind === 'file' ? session.target : await pickTarget(suggestedName(opened, 'cbz'), 'cbz');
+        if (!target) return;
+        saving = { done: 0, total: opened.files.length };
+        await saveCbz(doc, extras, opened, target, (done, total) => { saving = { done, total }; });
+      } else {
+        // Los datos van junto al CBZ: se elige su carpeta y se comprueba que el CBZ está ahí.
+        const set = sidecarSet(doc, extras, opened);
+        if (again && session.target?.kind === 'dir') target = session.target;
+        else if (canPickFolder()) {
+          const dir = await pickFolder();
+          if (!dir) return;
+          if (!(await hasFile(dir, opened.fileName))
+            && !confirm(`En la carpeta «${dir.name}» no está «${opened.fileName}». Los lectores solo encuentran los datos junto a su CBZ. ¿Guardar ahí de todos modos?`)) return;
+          target = { kind: 'dir', handle: dir, name: dir.name };
+        } else target = { kind: 'download', name: set.files[0].name };
+        saving = { done: 0, total: set.files.length };
+        await saveSidecarSet(set, target);
+        saving = { done: set.files.length, total: set.files.length };
+      }
       session.saved = fingerprint(doc, extras);
       session.savedAt = Date.now();
       session.kind = kind;
-      session.target = target.kind === 'file' ? target : undefined;
+      session.target = target.kind === 'download' ? undefined : target;
       dirty = false;
       saveOpen = false;
-      ed.toast = { text: target.kind === 'file' ? `Guardado en «${target.name}»` : `Descargado «${target.name}»` };
+      ed.toast = { text: target.kind === 'file' ? `Guardado en «${target.name}»`
+        : target.kind === 'dir' ? `Guardado junto a «${opened.fileName}»${target.name ? `, en la carpeta «${target.name}»` : ''}`
+        : kind === 'cbz' ? `Descargado «${target.name}»` : 'Descargados los datos: ponlos junto al CBZ sin cambiarles el nombre' };
     } catch (e) {
       saveError = `No se ha podido guardar: ${(e as Error).message}`;
       saveOpen = true;
@@ -400,7 +419,7 @@
 {/if}
 
 {#if saveOpen}
-  <SaveDialog {opened} doc={snapshot()} {issues} initial={session.kind} {saving} error={saveError}
+  <SaveDialog {opened} doc={snapshot()} extras={ed.extras()} {issues} initial={session.kind} {saving} error={saveError}
     onsave={(k) => save(k)} onclose={() => (saveOpen = false)} onproblems={() => { saveOpen = false; showTab('problems'); }} />
 {/if}
 

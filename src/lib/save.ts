@@ -1,19 +1,23 @@
 // Guardar: el cómic completo (CBZ con koma.json, ComicInfo.xml coherente y las imágenes sin
-// recomprimir) o solo el manifiesto externo (<nombre>.koma.json) para poner junto al CBZ original.
-// Donde el navegador lo permite (Chrome, Edge) se escribe directamente en el disco, en streaming; en
-// los demás, se descarga.
-import { blobSource, writeCbz, ZipReader, type InputFile, type Manifest } from 'koma-js';
+// recomprimir) o solo los datos junto al CBZ original (spec §2.3): el manifiesto externo
+// <nombre>.koma.json y, para las traducciones que no están dentro del CBZ tal cual, paquetes de
+// traducción externos <nombre>.koma.<id>.json. Donde el navegador lo permite (Chrome, Edge) se escribe
+// directamente en el disco, en streaming; en los demás, se descarga.
+import { blobSource, writeCbz, ZipReader, type InputFile, type Manifest, type TranslationFile } from 'koma-js';
 import type { Opened } from './open.ts';
 
 export type SaveKind = 'cbz' | 'sidecar';
-/** Dónde se guarda: un fichero del disco o una descarga. */
-export type Target = { kind: 'file'; handle: FileSystemFileHandle; name: string } | { kind: 'download'; name: string };
+/** Dónde se guarda: un fichero del disco, una carpeta (los datos junto al CBZ) o una descarga. */
+export type Target =
+  | { kind: 'file'; handle: FileSystemFileHandle; name: string }
+  | { kind: 'dir'; handle: FileSystemDirectoryHandle; name: string }
+  | { kind: 'download'; name: string };
 
 const stem = (n: string) => n.replace(/\.(cbz|zip|epub|kepub\.epub|divina|pdf|acbf)$/i, '');
 
+export const baseName = (o: Opened) => (o.cbzEntries ? stem(o.fileName) : o.name);
 export function suggestedName(o: Opened, kind: SaveKind): string {
-  const base = o.cbzEntries ? stem(o.fileName) : o.name;
-  return kind === 'cbz' ? `${base}.cbz` : `${base}.koma.json`;
+  return kind === 'cbz' ? `${baseName(o)}.cbz` : `${baseName(o)}.koma.json`;
 }
 
 /**
@@ -25,8 +29,84 @@ export function sidecarProblem(o: Opened, doc: Manifest): string | undefined {
   const names = new Set(o.cbzEntries);
   const missing = doc.pages.filter((p) => !names.has(p.image)).length;
   if (missing) return `${missing} página${missing === 1 ? '' : 's'} no están en el CBZ original con ese nombre.`;
-  if ((doc.translations ?? []).some((t) => t.href && !names.has(t.href))) return 'Hay traducciones que no están dentro del CBZ original.';
   return undefined;
+}
+
+/** Lo que se escribe junto al CBZ: el manifiesto externo y los paquetes de traducción. */
+export interface SidecarSet { base: string; files: { name: string; data: unknown; kind: 'manifest' | 'translation' }[] }
+
+/**
+ * Reparte las traducciones (spec §2.3). Las que están dentro del CBZ y no han cambiado se siguen
+ * leyendo de él. Las cambiadas van además como paquete externo, que sustituye a la interna. Las nuevas
+ * van solo como paquete: el manifiesto externo no puede apuntar a un fichero que no está en el CBZ (S5).
+ */
+export function sidecarSet(doc: Manifest, extras: { name: string; data: unknown }[], o: Opened): SidecarSet {
+  const base = baseName(o);
+  const inCbz = new Set(o.cbzEntries ?? []);
+  const byName = new Map(extras.map((e) => [e.name, e.data as TranslationFile]));
+  const original = o.cbzTranslations ?? {};
+  const manifest: Manifest = structuredClone(doc);
+  const packages: SidecarSet['files'] = [];
+  const used = new Set<string>();
+  const pkgName = (id: string) => {
+    const safe = id.replace(/[^\p{L}\p{N}._-]+/gu, '-');
+    let name = `${base}.koma.${safe}.json`, n = 2;
+    while (used.has(name)) name = `${base}.koma.${safe}-${n++}.json`;
+    used.add(name);
+    return name;
+  };
+  manifest.translations = (doc.translations ?? []).flatMap((ref) => {
+    const file = ref.href ? byName.get(ref.href) : undefined;
+    const internal = !!ref.href && inCbz.has(ref.href);
+    if (!file) {
+      if (!ref.href || internal) return [ref];
+      // Apunta a un fichero que no hay (no debería pasar): la de la imagen se queda sin él.
+      if (ref.lettering === 'image') { const { href: _, ...r } = ref; return [r]; }
+      return [];
+    }
+    if (internal) {
+      if (JSON.stringify(original[ref.href!]) !== JSON.stringify(file)) packages.push({ name: pkgName(ref.id), data: file, kind: 'translation' });
+      return [ref];
+    }
+    packages.push({ name: pkgName(ref.id), data: file, kind: 'translation' });
+    // La de la imagen puede quedarse sin fichero en el manifiesto; las de texto lo necesitan, así que
+    // solo quedan como paquete (los lectores lo encuentran por su nombre).
+    if (ref.lettering === 'image') { const { href: _, ...r } = ref; return [r]; }
+    return [];
+  });
+  if (!manifest.translations.length) delete manifest.translations;
+  return { base, files: [{ name: `${base}.koma.json`, data: manifest, kind: 'manifest' }, ...packages] };
+}
+
+export const canPickFolder = () => typeof (window as any).showDirectoryPicker === 'function';
+
+/** Pregunta la carpeta del CBZ. `undefined` si se cancela. */
+export async function pickFolder(): Promise<FileSystemDirectoryHandle | undefined> {
+  try {
+    return await (window as any).showDirectoryPicker({ id: 'koma-sidecar', mode: 'readwrite' });
+  } catch (e) {
+    if ((e as Error).name === 'AbortError') return undefined;
+    throw e;
+  }
+}
+
+export async function hasFile(dir: FileSystemDirectoryHandle, name: string) {
+  try { await dir.getFileHandle(name); return true; } catch { return false; }
+}
+
+/** Escribe el manifiesto y los paquetes en la carpeta (o los descarga uno a uno). */
+export async function saveSidecarSet(set: SidecarSet, target: Target) {
+  const json = (v: unknown) => new TextEncoder().encode(JSON.stringify(v, null, 2) + '\n');
+  for (const f of set.files) {
+    if (target.kind === 'dir') {
+      const h = await target.handle.getFileHandle(f.name, { create: true });
+      await write({ kind: 'file', handle: h, name: f.name }, 'application/json', async (sink) => { await sink(json(f.data)); });
+    } else {
+      download(f.name, [json(f.data) as BlobPart], 'application/json');
+      // Varias descargas seguidas: un respiro entre una y otra para que el navegador no las junte.
+      await new Promise((r) => setTimeout(r, 250));
+    }
+  }
 }
 
 export const canWriteFiles = () => typeof (window as any).showSaveFilePicker === 'function';
@@ -63,6 +143,7 @@ async function write(target: Target, type: string, produce: (sink: (c: Uint8Arra
     download(target.name, parts, type);
     return;
   }
+  if (target.kind !== 'file') throw new Error('Destino no válido');
   // createWritable escribe en un fichero temporal y solo sustituye el destino al cerrar: si algo falla,
   // el fichero que hubiera queda intacto (también si es el mismo cómic que se está leyendo).
   const w = await target.handle.createWritable();
@@ -87,10 +168,6 @@ export async function saveCbz(doc: Manifest, extras: { name: string; data: unkno
   if (target.kind === 'file') await repoint(o, target.handle);
 }
 
-export async function saveSidecar(doc: Manifest, target: Target) {
-  const bytes = new TextEncoder().encode(JSON.stringify(doc, null, 2) + '\n');
-  await write(target, 'application/json', async (sink) => { await sink(bytes); });
-}
 
 /**
  * Tras escribir un CBZ en el disco, las imágenes pasan a leerse de él. Si se ha guardado encima del
@@ -106,6 +183,8 @@ async function repoint(o: Opened, handle: FileSystemFileHandle) {
       f.readHead = (n: number) => zip.readHead(f.name, n);
     }
     o.cbzEntries = zip.names();
+    o.fileName = handle.name;
+    o.cbzTranslations = Object.fromEntries(o.extra.map((e) => [e.name, e.data]));
   } catch {
     // Si no se puede releer, se sigue leyendo del original (que sigue existiendo si era otro fichero).
   }
