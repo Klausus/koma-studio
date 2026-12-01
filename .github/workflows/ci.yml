@@ -28,8 +28,9 @@ jobs:
           cache-dependency-path: |
             koma-studio/package-lock.json
             koma-js/package-lock.json
-      - name: Dependencias de koma-js
-        run: npm ci
+      # Los datos normativos (src/data/) no se versionan en koma-js: se copian del submódulo.
+      - name: Dependencias y datos de la especificación de koma-js
+        run: npm ci && npm run sync-spec
         working-directory: koma-js
       - name: Dependencias del editor
         run: npm ci
