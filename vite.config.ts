@@ -1,8 +1,37 @@
+import { createHash } from 'node:crypto';
+import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
-import { defineConfig } from 'vite';
+import { defineConfig, type Plugin } from 'vite';
 
 const here = (p: string) => fileURLToPath(new URL(p, import.meta.url));
+
+/**
+ * Genera el service worker al compilar (pwa/service-worker.js) con la lista de todo lo que hay que
+ * guardar para funcionar sin conexión y una versión que cambia cuando cambia cualquier fichero.
+ */
+function serviceWorker(): Plugin {
+  return {
+    name: 'koma-service-worker',
+    apply: 'build',
+    enforce: 'post',
+    generateBundle(_, bundle) {
+      const built = Object.values(bundle)
+        .filter((f) => !f.fileName.endsWith('.map'))
+        .map((f) => ({ name: f.fileName, data: f.type === 'chunk' ? f.code : f.source }));
+      const pub = readdirSync(here('./public')).filter((n) => !n.startsWith('.'));
+      const template = readFileSync(here('./pwa/service-worker.js'), 'utf8');
+      const hash = createHash('sha256').update(template);
+      for (const f of built) hash.update(f.name).update(typeof f.data === 'string' ? f.data : Buffer.from(f.data));
+      for (const n of pub) hash.update(n).update(readFileSync(here(`./public/${n}`)));
+      const assets = ['./', ...built.map((f) => f.name).filter((n) => n !== 'index.html'), ...pub].map((n) => (n === './' ? n : `./${n}`));
+      const source = template
+        .replace("'__VERSION__'", JSON.stringify(hash.digest('hex').slice(0, 12)))
+        .replace('__ASSETS__', JSON.stringify(assets));
+      this.emitFile({ type: 'asset', fileName: 'sw.js', source });
+    },
+  };
+}
 
 // koma-js se usa desde su código TypeScript (dependencia local file:../koma-js): los cambios en la
 // librería se ven al momento, sin compilarla. Solo la parte universal (sin Node).
@@ -11,7 +40,9 @@ const here = (p: string) => fileURLToPath(new URL(p, import.meta.url));
 // submódulo (vendor/koma): así valida exactamente la especificación que implementa koma-js. Solo se
 // usa validate.ts (sin Node); sus dependencias se toman de este proyecto.
 export default defineConfig({
-  plugins: [svelte()],
+  // Rutas relativas: la aplicación funciona igual en la raíz de un dominio o en una subcarpeta.
+  base: './',
+  plugins: [svelte(), serviceWorker()],
   resolve: {
     alias: {
       'koma-js': here('./node_modules/koma-js/src/index.ts'),
@@ -23,5 +54,5 @@ export default defineConfig({
   },
   optimizeDeps: { include: ['ajv/dist/2020.js', 'ajv-formats', 'image-size'] },
   server: { fs: { allow: ['..'] } },
-  build: { target: 'es2023', sourcemap: true },
+  build: { target: 'es2023', sourcemap: true, chunkSizeWarningLimit: 800 },
 });

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { install, pwa } from '../lib/pwa.svelte.ts';
   let { error, onopen }: {
     error?: string;
     onopen: (files: File[], folders: { name: string; entries: { path: string; file: File }[] }[]) => void;
@@ -55,6 +56,17 @@
     <input bind:this={folderInput} type="file" webkitdirectory onchange={pickedFolder} hidden />
   </section>
 
+  {#if pwa.installable}
+    <div class="install card appear">
+      <img src="./icon.svg" alt="" width="40" height="40" />
+      <div>
+        <strong>Instala Koma Studio</strong>
+        <p class="small muted">Se abre en su propia ventana, funciona sin conexión y, en Chrome y Edge, abre los CBZ con doble clic.</p>
+      </div>
+      <button class="btn small primary" onclick={install}>Instalar</button>
+    </div>
+  {/if}
+
   <p class="privacy small muted appear">
     <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M12 2 4 5v6c0 5 3.4 9.7 8 11 4.6-1.3 8-6 8-11V5l-8-3Zm0 2.2 6 2.2V11c0 3.9-2.5 7.7-6 8.9-3.5-1.2-6-5-6-8.9V6.4l6-2.2Z"/></svg>
     Todo ocurre en tu equipo: tus cómics no se suben a ningún sitio.
@@ -69,6 +81,10 @@
   .art { width: 120px; color: var(--ink-3); margin-bottom: 8px; }
   .actions { display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; margin-top: 12px; }
   .formats { margin-top: 8px; letter-spacing: 0.02em; }
+  .install { display: flex; align-items: center; gap: 14px; padding: 14px 16px; box-shadow: none; }
+  .install img { border-radius: 10px; flex: none; }
+  .install div { flex: 1; }
+  .install p { margin: 2px 0 0; }
   .privacy { display: flex; align-items: center; justify-content: center; gap: 8px; }
   .error { padding: 14px 18px; border-radius: var(--r); background: var(--warn-soft); color: var(--ink); border: 1px solid color-mix(in srgb, var(--warn) 40%, transparent); }
 </style>

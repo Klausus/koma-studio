@@ -8,6 +8,7 @@
   import { dropRecovery, loadRecovery, recoveryKey, type Recovery } from './lib/recovery.ts';
   import { Session } from './lib/session.svelte.ts';
   import { extrasOf, fingerprint, loadDocument } from './lib/editor.svelte.ts';
+  import { applyUpdate, onLaunchFiles, pwa } from './lib/pwa.svelte.ts';
   import type { Manifest } from 'koma-js';
 
   type Screen = 'home' | 'opening' | 'recover' | 'wizard' | 'editor';
@@ -84,6 +85,12 @@
   const when = (t: number) => new Date(t).toLocaleString('es', { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
   const panelCount = (m: Manifest) => m.pages.reduce((n, p) => n + (p.panels?.length ?? 0), 0);
 
+  // Con la aplicación instalada, los cómics que se abren desde el sistema llegan aquí.
+  onLaunchFiles((files) => {
+    if (screen !== 'home' && screen !== 'opening' && !confirm('¿Cerrar el cómic actual y abrir este?')) return;
+    open(files, []);
+  });
+
   async function onDrop(ev: DragEvent) {
     ev.preventDefault();
     dragging = false;
@@ -125,6 +132,14 @@
   <Editor {opened} {manifest} {session} {extra} onwizard={backToWizard} onclose={() => { screen = 'home'; }} />
 {/if}
 
+{#if pwa.update}
+  <div class="update appear" role="status">
+    <span>Hay una versión nueva de Koma Studio.</span>
+    <button class="btn small primary" onclick={applyUpdate}>Actualizar</button>
+    <button class="btn small ghost" onclick={() => (pwa.update = false)}>Luego</button>
+  </div>
+{/if}
+
 {#if dragging}
   <div class="drop-overlay" aria-hidden="true"><div>Suelta aquí tu cómic</div></div>
 {/if}
@@ -137,6 +152,7 @@
   .opening { min-height: 100vh; display: grid; place-content: center; justify-items: center; gap: 12px; text-align: center; padding: 24px; }
   .spinner { width: 44px; height: 44px; border-radius: 50%; border: 4px solid var(--line); border-top-color: var(--accent); animation: spin 0.9s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
+  .update { position: fixed; right: 16px; bottom: 16px; z-index: 90; display: flex; align-items: center; gap: 10px; padding: 10px 10px 10px 16px; border-radius: 14px; background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow-lg); font-size: 14px; }
   .drop-overlay { position: fixed; inset: 0; display: grid; place-items: center; background: color-mix(in srgb, var(--bg) 80%, transparent); backdrop-filter: blur(4px); z-index: 100; pointer-events: none; }
   .drop-overlay > div { padding: 28px 40px; border: 3px dashed var(--accent); border-radius: var(--r-lg); font-size: 22px; font-weight: 700; color: var(--accent); background: var(--surface); }
 </style>

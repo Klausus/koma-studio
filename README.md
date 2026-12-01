@@ -30,6 +30,17 @@ Primera versión en desarrollo (Fase 3 de la [hoja de ruta](https://github.com/K
   - Se hace una copia local para recuperar el trabajo si se cierra la pestaña.
   - Deshacer y rehacer funcionan en todo.
 
+## Aplicación instalable (PWA)
+
+La versión compilada (`npm run build`) es una aplicación web instalable:
+
+- funciona **sin conexión** una vez abierta: un service worker guarda la aplicación, nunca los cómics;
+- se puede **instalar** desde el navegador y se abre en su propia ventana;
+- en Chrome y Edge, con la aplicación instalada, abre los **CBZ, EPUB y PDF con doble clic** o con «Abrir con»;
+- avisa cuando hay una **versión nueva** y se actualiza al pulsar «Actualizar».
+
+Usa rutas relativas, así que se puede publicar en cualquier carpeta de un servidor estático. Los iconos PNG de `public/` se generan a partir de los SVG.
+
 ## Desarrollo
 
 Necesita Node ≥ 22.12 y [koma-js](https://github.com/Klausus/koma-js) en la carpeta de al lado (`../koma-js`), con su submódulo de la especificación. El editor usa directamente el código TypeScript de koma-js, así que los cambios en la librería se ven al momento. La validación usa el validador de referencia que trae ese submódulo.
@@ -46,7 +57,8 @@ npm install
 npm run dev      # http://localhost:5173
 npm run check    # tipos y accesibilidad (svelte-check)
 npm test         # pruebas de la lógica
-npm run build
+npm run build    # versión instalable, en dist/
+npm run preview  # para probarla (el service worker solo se registra en la versión compilada)
 ```
 
 Svelte 5, Vite y TypeScript. Sin dependencias de interfaz ni fuentes descargadas: funciona sin conexión.

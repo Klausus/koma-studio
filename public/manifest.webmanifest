@@ -1,0 +1,32 @@
+{
+  "id": "./",
+  "name": "Koma Studio",
+  "short_name": "Koma Studio",
+  "description": "Prepara cómics, mangas y webtoons para leerlos viñeta a viñeta y en tu idioma. Todo en tu equipo.",
+  "lang": "es",
+  "dir": "ltr",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f6f5f2",
+  "theme_color": "#e0533d",
+  "categories": ["books", "productivity", "graphics"],
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "file_handlers": [
+    {
+      "action": "./",
+      "accept": {
+        "application/vnd.comicbook+zip": [".cbz"],
+        "application/epub+zip": [".epub"],
+        "application/pdf": [".pdf"],
+        "application/json": [".json", ".mokuro"]
+      }
+    }
+  ],
+  "launch_handler": { "client_mode": "focus-existing" }
+}
