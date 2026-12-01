@@ -45,14 +45,16 @@ export default defineConfig({
   plugins: [svelte(), serviceWorker()],
   resolve: {
     alias: {
-      'koma-js': here('./node_modules/koma-js/src/index.ts'),
-      'koma-validate': here('./node_modules/koma-js/vendor/koma/validator/src/validate.ts'),
+      // La carpeta real, no node_modules/koma-js: Vite versiona (?v=) y deja en la caché del navegador
+      // para siempre lo que viene de node_modules, y los cambios en koma-js no se verían.
+      'koma-js': here('../koma-js/src/index.ts'),
+      'koma-validate': here('../koma-js/vendor/koma/validator/src/validate.ts'),
       'ajv-formats': here('./node_modules/ajv-formats'),
       'ajv': here('./node_modules/ajv'),
       'image-size': here('./node_modules/image-size'),
     },
   },
-  optimizeDeps: { include: ['ajv/dist/2020.js', 'ajv-formats', 'image-size'] },
+  optimizeDeps: { include: ['ajv/dist/2020.js', 'ajv-formats', 'image-size'], exclude: ['koma-js'] },
   server: { fs: { allow: ['..'] } },
   build: { target: 'es2023', sourcemap: true, chunkSizeWarningLimit: 800 },
 });
