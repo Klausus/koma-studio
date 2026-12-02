@@ -24,9 +24,14 @@ Primera versión en desarrollo (Fase 3 de la [hoja de ruta](https://github.com/K
   - cada región con su tipo, su viñeta, su fondo y su color;
   - la transcripción del texto de las imágenes y las traducciones, con su procedencia;
   - vista previa del rotulado.
+- **Tira completa (webtoon):** la tira entera seguida, con las viñetas y los textos encima y los cortes entre tramos como líneas que se arrastran, se añaden con un clic o se quitan. Un corte que parte una viñeta o un texto sale en rojo. Además:
+  - «Llevar los cortes a los huecos» mueve solo los cortes que parten algo; «Cortar de nuevo» corta la tira entera en tramos de un alto máximo, siempre por los huecos entre viñetas;
+  - los inicios de capítulo no se mueven;
+  - al aplicar, solo se rehacen las imágenes de los tramos que cambian. Los demás se conservan tal cual. Las viñetas, los textos y las traducciones se mantienen; se puede deshacer;
+  - los tramos nuevos van en PNG sin pérdida (con un codificador propio, ocupan casi lo mismo que los originales) o, con originales JPEG o WebP, en su formato al 95 %. En un Mac con A18 Pro, 22 tramos PNG se cortan en 46 en 6 s, y en JPEG en 2 s.
 - **Vista de lectura:** recorre el cómic viñeta a viñeta o página a página, también en webtoon, con la traducción que se elija pintada encima y, si hay mapas de profundidad, con paralaje.
 - **Profundidad (paralaje):** calcula un mapa de profundidad por página (extensión `depth` de Koma), viñeta a viñeta. Al leer, el dibujo se mueve un poco con el ratón, el dedo, el giroscopio o en automático, y los bordes, las calles y los textos quedan quietos. Avisa si las viñetas o los textos cambian después de calcularlo.
-- **Guardar:** el CBZ completo (koma.json, traducciones, ComicInfo.xml coherente, imágenes sin recomprimir y `koma.pack` con los mapas de profundidad) o solo los datos junto al CBZ original: el manifiesto externo `.koma.json`, las traducciones nuevas o cambiadas como paquetes `.koma.<id>.json` y los mapas en `.koma.pack`. Para abrirlos, se eligen junto con el CBZ.
+- **Guardar:** el CBZ completo (koma.json, traducciones, ComicInfo.xml coherente, imágenes sin recomprimir salvo los tramos que se hayan vuelto a cortar y `koma.pack` con los mapas de profundidad) o solo los datos junto al CBZ original: el manifiesto externo `.koma.json`, las traducciones nuevas o cambiadas como paquetes `.koma.<id>.json` y los mapas en `.koma.pack`. Para abrirlos, se eligen junto con el CBZ.
   - Se valida en vivo con el validador de referencia.
   - Se hace una copia local para recuperar el trabajo si se cierra la pestaña.
   - Deshacer y rehacer funcionan en todo.

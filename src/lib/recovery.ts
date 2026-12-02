@@ -39,10 +39,18 @@ export function recoveryKey(o: Opened): string {
 export const loadRecovery = (key: string) => tx<Recovery | undefined>('readonly', (s) => s.get(key)).catch(() => undefined);
 export const saveRecovery = (r: Recovery) => tx('readwrite', (s) => s.put(r)).then(() => true, () => false);
 export const dropRecovery = (key: string) =>
-  tx('readwrite', (s) => s.delete(key)).then(() => tx('readwrite', (s) => s.delete(`${key}#pack`))).catch(() => undefined);
+  tx('readwrite', (s) => s.delete(key)).then(() => tx('readwrite', (s) => s.delete(`${key}#pack`)))
+    .then(() => tx('readwrite', (s) => s.delete(`${key}#images`))).catch(() => undefined);
 
 /** Los recursos de koma.pack (mapas de profundidad), aparte: pesan más y cambian poco. */
 export const savePackRecovery = (key: string, pack: Record<string, Uint8Array>) =>
   tx('readwrite', (s) => s.put({ key: `${key}#pack`, pack })).then(() => true, () => false);
 export const loadPackRecovery = (key: string) =>
   tx<{ pack: Record<string, Uint8Array> } | undefined>('readonly', (s) => s.get(`${key}#pack`)).then((r) => r?.pack, () => undefined);
+
+/** Las imágenes de una tira cortada de nuevo: los tramos nuevos (bytes) y los renombrados (nombre original). */
+export interface ImagesRecovery { images: Record<string, Uint8Array>; renamed: Record<string, string> }
+export const saveImagesRecovery = (key: string, data: ImagesRecovery) =>
+  tx('readwrite', (s) => s.put({ key: `${key}#images`, ...data })).then(() => true, () => false);
+export const loadImagesRecovery = (key: string) =>
+  tx<ImagesRecovery | undefined>('readonly', (s) => s.get(`${key}#images`)).then((r) => r, () => undefined);

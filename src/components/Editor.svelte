@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onDestroy, untrack } from 'svelte';
-  import type { DetectedBubble, Manifest, Panel, TextRegion } from 'koma-js';
+  import { planRecut, type DetectedBubble, type Manifest, type Panel, type RecutPlan, type StripCut, type TextRegion } from 'koma-js';
   import type { Opened } from '../lib/open.ts';
   import { EditorState, fingerprint } from '../lib/editor.svelte.ts';
   import { detectPage, detectStrip, detectTexts } from '../lib/detect.ts';
@@ -23,10 +23,13 @@
   import Problems from './editor/Problems.svelte';
   import SaveDialog from './editor/SaveDialog.svelte';
   import Reader from './reader/Reader.svelte';
+  import StripView from './editor/StripView.svelte';
+  import RecutDialog from './editor/RecutDialog.svelte';
+  import { madeFile, madeImages, nameTramos, outputType, renamedFile, renderTramos, type RecutFormat } from '../lib/recut.ts';
   import type { Session } from '../lib/session.svelte.ts';
   import { ValidationContext, type Issue } from '../lib/validate.ts';
   import { canPickFolder, hasFile, pickFolder, pickTarget, saveCbz, saveSidecarSet, sidecarSet, suggestedName, type SaveKind, type Target } from '../lib/save.ts';
-  import { dropRecovery, saveRecovery, savePackRecovery } from '../lib/recovery.ts';
+  import { dropRecovery, saveImagesRecovery, saveRecovery, savePackRecovery } from '../lib/recovery.ts';
 
   let { opened, manifest, extra, session, onwizard, onclose, onsettings }: {
     opened: Opened; manifest: Manifest; extra: { name: string; data: unknown }[]; session: Session;
@@ -35,7 +38,7 @@
 
   // El editor trabaja sobre su propia copia; al volver al asistente se la devuelve a la app.
   // svelte-ignore state_referenced_locally
-  const ed = new EditorState(manifest, extra, opened.pack);
+  const ed = new EditorState(manifest, extra, opened.pack, opened.files);
   const pages = $derived(ed.doc.pages);
   const md = $derived(ed.doc.metadata ?? {});
   const scrolled = $derived(md.layout === 'scrolled');
@@ -69,6 +72,13 @@
     untrack(() => vctx.load(snapshot(), () => setTimeout(() => headsTick++), ctrl.signal)).catch(() => {});
     return () => ctrl.abort();
   });
+  // Tira cortada de nuevo: otras imágenes (sus medidas, y las que ya no están en el CBZ).
+  $effect(() => {
+    if (!ed.structureTick) return;
+    const ctrl = new AbortController();
+    untrack(() => vctx.refresh(snapshot(), ctrl.signal)).then(() => headsTick++, () => {});
+    return () => ctrl.abort();
+  });
   $effect(() => {
     void ed.version; void headsTick;
     const t = setTimeout(() => { issues = vctx.check(snapshot(), ed.extras(), ed.packEntries()); }, 250);
@@ -94,6 +104,12 @@
     const tick = ed.depthTick;
     if (tick === packSaved) return;
     const t = setTimeout(async () => { if (await savePackRecovery(session.key, opened.pack)) packSaved = tick; }, 1500);
+    return () => clearTimeout(t);
+  });
+  // Y las imágenes de los tramos nuevos, si se volvió a cortar la tira.
+  $effect(() => {
+    if (!ed.structureTick) return;
+    const t = setTimeout(() => { saveImagesRecovery(session.key, madeImages(opened.files)); }, 1500);
     return () => clearTimeout(t);
   });
   $effect(() => {
@@ -417,6 +433,50 @@
     });
   }
 
+  // --- Tira vertical: ver la tira completa y volver a cortarla --------------------------------
+  let view = $state<'page' | 'strip'>('page');
+  $effect(() => { if (!scrolled) view = 'page'; });
+  let recut = $state.raw<RecutPlan>();
+
+  function askRecut(cuts: StripCut[]) {
+    const plan = planRecut(snapshot(), cuts);
+    if (plan.unchanged) { ed.toast = { text: 'Los cortes son los de ahora: no hay nada que cambiar' }; return; }
+    recut = plan;
+  }
+
+  /** Compone las imágenes de los tramos que cambian y pasa a los tramos nuevos (un solo «deshacer»). */
+  async function applyRecut(format: RecutFormat) {
+    const plan = recut!;
+    recut = undefined;
+    if (job) return;
+    const doc = snapshot();
+    const typeOf = await outputType(doc, plan, format);
+    nameTramos(plan, typeOf);
+    const total = plan.tramos.filter((t) => t.keep === undefined).length;
+    const ctrl = new AbortController();
+    job = { label: 'cortar la tira', title: 'Componiendo los tramos…', done: 0, total, ctrl };
+    try {
+      const made = await renderTramos(doc, plan, fileOf, typeOf, { signal: ctrl.signal, onProgress: (d) => { if (job) job.done = d; } });
+      const images = plan.tramos.map((t, j) => (t.keep !== undefined ? renamedFile(fileOf(t.keep)!, plan.pages[j].image) : madeFile(plan.pages[j].image, made.get(j)!)));
+      ed.applyRecut(plan, images);
+      const notes = [plan.crossing ? `${plan.crossing} desborda${plan.crossing === 1 ? '' : 'n'}` : '', plan.unlinked.length ? `${plan.unlinked.length} texto${plan.unlinked.length === 1 ? '' : 's'} sin viñeta` : ''].filter(Boolean);
+      ed.toast = { text: `Tira cortada de nuevo: ${plan.tramos.length} tramos, ${total} ${total === 1 ? 'imagen nueva' : 'imágenes nuevas'}${notes.length ? ` · ${notes.join(' · ')}` : ''}`, undo: true };
+    } catch (e) {
+      if (!ctrl.signal.aborted) ed.toast = { text: `No se ha podido cortar la tira: ${(e as Error).message}` };
+      else ed.toast = { text: 'Corte cancelado: la tira se queda como estaba' };
+    }
+    job = undefined;
+  }
+
+  /** De la tira a editar una página (doble clic en una viñeta). */
+  function openPage(page: number, panel?: string) {
+    view = 'page';
+    ed.goTo(page);
+    showTab('panels');
+    ed.tool = 'select';
+    if (panel) ed.selected = panel;
+  }
+
   // --- Avisos --------------------------------------------------------------------------------
   $effect(() => {
     if (!ed.toast) return;
@@ -429,7 +489,7 @@
   function onkeydown(e: KeyboardEvent) {
     const target = e.target as HTMLElement;
     if (target.closest('input, textarea, select, [contenteditable]')) return;
-    if (saveOpen || reading || langsOpen || ocrInstall) return;
+    if (saveOpen || reading || langsOpen || ocrInstall || recut) return;
     if (help) { if (e.key === 'Escape' || e.key === '?') { help = false; e.preventDefault(); } return; }
     if (canvas?.isDrafting() && ['Escape', 'Enter', 'Backspace'].includes(e.key)) return;
     const mod = e.metaKey || e.ctrlKey;
@@ -440,6 +500,14 @@
     else if (mod && key === 'z') e.shiftKey ? ed.redo() : ed.undo();
     else if (mod && key === 'y') ed.redo();
     else if (mod) handled = false;
+    // En la tira completa no se edita la página: solo lo general.
+    else if (view === 'strip') {
+      if (key === 'l') read();
+      else if (key === '?') help = true;
+      else if (key === 'PageDown') ed.goTo(ed.current + 1);
+      else if (key === 'PageUp') ed.goTo(ed.current - 1);
+      else handled = false;
+    }
     // Mayús + R/E/P convierte la viñeta seleccionada en esa forma.
     else if (e.shiftKey && ed.selected && (key === 'r' || key === 'e' || key === 'p')) ed.setType(key === 'r' ? 'rect' : key === 'e' ? 'ellipse' : 'polygon');
     else if (key === 'v') ed.tool = 'select';
@@ -536,9 +604,23 @@
 
   <main class="stage">
     <div class="tools">
-      <Toolbar {ed} busy={!!job} ondetect={() => (ed.layer === 'panels' ? detectHere : detectTextsHere)()} onzoom={(f) => canvas?.zoomBy(f)} onfit={() => canvas?.fitPage()} onhelp={() => (help = true)} />
+      {#if scrolled}
+        <div class="views card" role="tablist" aria-label="Vista">
+          <button role="tab" aria-selected={view === 'page'} onclick={() => (view = 'page')} title="Editar las viñetas y los textos del tramo">Tramo</button>
+          <button role="tab" aria-selected={view === 'strip'} onclick={() => (view = 'strip')} title="Ver la tira entera y cortar los tramos entre viñetas">Tira completa</button>
+        </div>
+      {/if}
+      {#if view === 'page'}
+        <Toolbar {ed} busy={!!job} ondetect={() => (ed.layer === 'panels' ? detectHere : detectTextsHere)()} onzoom={(f) => canvas?.zoomBy(f)} onfit={() => canvas?.fitPage()} onhelp={() => (help = true)} />
+      {/if}
     </div>
-    <div class="canvas"><Canvas bind:this={canvas} {ed} file={fileOf(ed.current)} /></div>
+    <div class="canvas">
+      {#if view === 'strip'}
+        <StripView {ed} {fileOf} busy={!!job} ondetect={detectWholeStrip} onapply={askRecut} onopen={openPage} />
+      {:else}
+        <Canvas bind:this={canvas} {ed} file={fileOf(ed.current)} />
+      {/if}
+    </div>
     {#if job}
       <div class="job card appear" role="status">
         <div class="spinner" aria-hidden="true"></div>
@@ -597,6 +679,10 @@
     onsave={(k) => save(k)} onclose={() => (saveOpen = false)} onproblems={() => { saveOpen = false; showTab('problems'); }} />
 {/if}
 
+{#if recut}
+  <RecutDialog doc={snapshot()} plan={recut} cbz={!!opened.cbzEntries} onapply={applyRecut} onclose={() => (recut = undefined)} />
+{/if}
+
 {#if langsOpen}
   <LangsDialog {ed} preset={langsPreset} onclose={() => (langsOpen = false)} />
 {/if}
@@ -643,7 +729,11 @@
   .thumb .n { right: 4px; }
   .thumb .pc { left: 4px; background: var(--accent); }
   .stage { position: relative; min-height: 0; min-width: 0; display: grid; grid-template-rows: auto 1fr; background: var(--surface-2); }
-  .tools { display: flex; justify-content: center; padding: 12px 12px 0; }
+  .tools { display: flex; justify-content: center; align-items: center; gap: 10px; padding: 12px 12px 0; }
+  .tools:has(.views):not(:has(.toolbar)) { padding-bottom: 0; }
+  .views { display: flex; gap: 2px; padding: 4px; border-radius: 12px; }
+  .views button { padding: 8px 12px; border: 0; border-radius: 9px; background: none; color: var(--ink-2); font: inherit; font-size: 14px; font-weight: 700; cursor: pointer; white-space: nowrap; }
+  .views button[aria-selected="true"] { background: var(--ink); color: var(--bg); }
   .canvas { min-height: 0; position: relative; }
   .job { position: absolute; top: 74px; left: 50%; transform: translateX(-50%); z-index: 2; display: flex; align-items: center; gap: 12px; padding: 10px 12px 10px 16px; width: min(420px, 90%); }
   .grow { flex: 1; display: grid; gap: 6px; }

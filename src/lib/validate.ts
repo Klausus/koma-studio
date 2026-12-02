@@ -19,6 +19,13 @@ export class ValidationContext {
     this.files = new Set(['koma.json', ...opened.files.map((f) => f.name)]);
   }
 
+  /** Las imágenes han cambiado (tira cortada de nuevo): vuelve a leer la lista y las cabeceras. */
+  async refresh(doc: Manifest, signal?: AbortSignal) {
+    this.files = new Set(['koma.json', ...this.opened.files.map((f) => f.name)]);
+    this.heads.clear();
+    await this.load(doc, undefined, signal);
+  }
+
   /** Lee el principio de cada imagen de página (para comprobar sus medidas). */
   async load(doc: Manifest, onProgress?: () => void, signal?: AbortSignal) {
     const ci = this.opened.files.find((f) => f.name.toLowerCase() === 'comicinfo.xml');

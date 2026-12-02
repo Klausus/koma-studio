@@ -2,14 +2,15 @@
 // liberadas al cerrar el cómic.
 import type { InputFile } from 'koma-js';
 
-const urls = new Map<string, Promise<string>>();
+// Por fichero, no por nombre: al volver a cortar una tira, un tramo nuevo puede llamarse como uno viejo.
+const urls = new Map<InputFile, Promise<string>>();
 
 export function imageUrl(file: InputFile | undefined): Promise<string> | undefined {
   if (!file) return undefined;
-  let p = urls.get(file.name);
+  let p = urls.get(file);
   if (!p) {
     p = file.read().then((bytes) => URL.createObjectURL(new Blob([bytes as BlobPart])));
-    urls.set(file.name, p);
+    urls.set(file, p);
   }
   return p;
 }

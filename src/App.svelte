@@ -5,7 +5,8 @@
   import { openAny, readDrop, OpenError, type Opened } from './lib/open.ts';
   import { applyDraft, buildDraft, type Draft } from './lib/draft.ts';
   import { releaseImages } from './lib/images.ts';
-  import { dropRecovery, loadPackRecovery, loadRecovery, recoveryKey, type Recovery } from './lib/recovery.ts';
+  import { dropRecovery, loadImagesRecovery, loadPackRecovery, loadRecovery, recoveryKey, type Recovery } from './lib/recovery.ts';
+  import { restoreImages } from './lib/recut.ts';
   import { Session } from './lib/session.svelte.ts';
   import { extrasOf, fingerprint, loadDocument } from './lib/editor.svelte.ts';
   import { applyUpdate, onLaunchFiles, pwa } from './lib/pwa.svelte.ts';
@@ -78,6 +79,10 @@
     // Los mapas de profundidad de la copia local sustituyen a los del archivo.
     const pack = await loadPackRecovery(session!.key);
     if (pack) { for (const k of Object.keys(opened!.pack)) delete opened!.pack[k]; Object.assign(opened!.pack, pack); }
+    // Si se volvió a cortar la tira: los tramos nuevos vienen de la copia local, y los originales que
+    // ya no son páginas salen de la lista (no se guardarían en el CBZ).
+    const images = await loadImagesRecovery(session!.key);
+    if (images) restoreImages(opened!.files, opened!.manifest.pages, recovery!.manifest, images);
     manifest = recovery!.manifest;
     extra = recovery!.extra ?? opened!.extra;
     draft = buildDraft({ ...opened!, manifest: recovery!.manifest, isKoma: true });

@@ -3,7 +3,7 @@
 // Cada cambio guarda cómo estaba la página antes (viñetas, regiones de texto y lo que dicen en cada
 // traducción), así deshacer es inmediato y vuelve a la página donde se hizo.
 import { convertShape, insertOnEdge, longestEdge, removeVertex, translate, center, contains, area, bbox, type ShapeType } from './geometry.ts';
-import { canonicalLang, orderPanels, type DetectedBubble, type PackEntry, type Manifest, type Page, type Panel, type Shape, type TextRegion, type TranslationFile, type TranslationRef } from 'koma-js';
+import { canonicalLang, orderPanels, type DetectedBubble, type InputFile, type PackEntry, type Manifest, type Page, type Panel, type RecutPlan, type Shape, type TextRegion, type TranslationFile, type TranslationRef } from 'koma-js';
 
 export type Tool = 'select' | 'rect' | 'ellipse' | 'polygon';
 export type Layer = 'panels' | 'texts';
@@ -13,9 +13,12 @@ type PageTexts = Record<string, Record<string, string>>;
 interface PageState { panels?: Panel[]; texts?: TextRegion[]; tr: PageTexts }
 /** Estado de todo el documento que no es de una página: la lista de traducciones y sus ficheros. */
 interface GlobalState { refs?: TranslationRef[]; files: Record<string, TranslationFile>; metadata?: Manifest['metadata']; contents?: Manifest['contents'] }
+/** Todo lo que cambia al volver a cortar la tira: las páginas, el índice y las imágenes. */
+interface StructureState { pages: Page[]; contents?: Manifest['contents']; extensions?: string[]; files: InputFile[]; depthKeys: Record<string, string> }
 interface Step {
   changes: { page: number; before: PageState; after: PageState }[];
   global?: { before: GlobalState; after: GlobalState };
+  structure?: { before: StructureState; after: StructureState };
   label: string;
   /** Pasos seguidos con la misma clave (escribir en un mismo texto) se juntan en uno. */
   merge?: string;
@@ -101,15 +104,23 @@ export class EditorState {
   showDepth = $state(false);
   /** Viñetas y textos con que se calculó cada mapa, por id de página. */
   private depthKeys: Record<string, string> = {};
+  /**
+   * Los ficheros del cómic (el mismo array que el del cómic abierto): las imágenes de las páginas y lo
+   * demás. Cambia al volver a cortar la tira.
+   */
+  readonly comicFiles: InputFile[];
+  /** Sube cuando cambian las páginas en sí (volver a cortar la tira): imágenes nuevas. */
+  structureTick = $state(0);
   private undoStack: Step[] = $state([]);
   private redoStack: Step[] = $state([]);
   private pending?: { label: string; before: Map<number, PageState>; global?: GlobalState; merge?: string };
 
-  constructor(manifest: Manifest, extra: { name: string; data: unknown }[] = [], pack: Record<string, Uint8Array> = {}) {
+  constructor(manifest: Manifest, extra: { name: string; data: unknown }[] = [], pack: Record<string, Uint8Array> = {}, comicFiles: InputFile[] = []) {
     const { doc, files } = loadDocument(manifest, extra);
     this.doc = doc;
     this.files = files;
     this.pack = pack;
+    this.comicFiles = comicFiles;
     // Los mapas que ya traía el cómic se dan por buenos con las viñetas que tiene.
     for (const pg of this.doc.pages) {
       if (pg.depth && !pack[pg.depth]) delete pg.depth;
@@ -290,6 +301,7 @@ export class EditorState {
   undo() {
     const s = this.undoStack.pop();
     if (!s) return;
+    if (s.structure) this.restoreStructure(s.structure.before);
     if (s.global) this.restoreGlobal(s.global.before);
     for (const c of s.changes) this.restore(c.page, c.before);
     this.version++;
@@ -301,6 +313,7 @@ export class EditorState {
   redo() {
     const s = this.redoStack.pop();
     if (!s) return;
+    if (s.structure) this.restoreStructure(s.structure.after);
     if (s.global) this.restoreGlobal(s.global.after);
     for (const c of s.changes) this.restore(c.page, c.after);
     this.version++;
@@ -477,6 +490,50 @@ export class EditorState {
     for (const [page, panels] of results) this.setPanels(page, panels);
     this.commit();
     if (results.has(this.current) && this.layer === 'panels') this.selected = undefined;
+  }
+
+  // --- Tira vertical: volver a cortar los tramos ---------------------------------------------------
+
+  /**
+   * Pasa a los tramos del plan (koma-js planRecut) con sus imágenes: las de los tramos que se
+   * conservan, con su nombre nuevo, y las compuestas para los demás. Un solo paso del historial.
+   * Los mapas de profundidad de los tramos que cambian se quitan (habría que calcularlos de nuevo).
+   */
+  applyRecut(plan: RecutPlan, images: InputFile[], label = 'volver a cortar la tira') {
+    const before = this.snapStructure();
+    const oldNames = new Set(this.doc.pages.map((p) => p.image));
+    const keys: Record<string, string> = {};
+    plan.tramos.forEach((t, j) => {
+      const old = t.keep !== undefined ? this.doc.pages[t.keep].id : undefined;
+      if (old && this.depthKeys[old]) keys[plan.pages[j].id] = this.depthKeys[old];
+    });
+    this.comicFiles.splice(0, this.comicFiles.length, ...this.comicFiles.filter((f) => !oldNames.has(f.name)), ...images);
+    this.doc.pages = clone(plan.pages);
+    if (plan.contents) this.doc.contents = clone(plan.contents);
+    this.depthKeys = keys;
+    this.syncDepthExtension();
+    const after = this.snapStructure();
+    this.undoStack.push({ changes: [], structure: { before, after }, label, at: Date.now() });
+    this.redoStack = [];
+    this.structureChanged();
+  }
+  private snapStructure(): StructureState {
+    return { pages: clone(this.doc.pages), contents: clone(this.doc.contents), extensions: clone(this.doc.extensions), files: [...this.comicFiles], depthKeys: { ...this.depthKeys } };
+  }
+  private restoreStructure(st: StructureState) {
+    this.doc.pages = clone(st.pages);
+    if (st.contents) this.doc.contents = clone(st.contents); else delete this.doc.contents;
+    if (st.extensions) this.doc.extensions = clone(st.extensions); else delete this.doc.extensions;
+    this.comicFiles.splice(0, this.comicFiles.length, ...st.files);
+    this.depthKeys = { ...st.depthKeys };
+    this.structureChanged();
+  }
+  private structureChanged() {
+    this.current = Math.min(this.current, this.doc.pages.length - 1);
+    this.selected = undefined;
+    this.structureTick++;
+    this.depthTick++;
+    this.version++;
   }
 
   // --- Regiones de texto ----------------------------------------------------------------------
