@@ -3,14 +3,12 @@
   import type { Opened } from '../../lib/open.ts';
   import SourceBadge from '../ui/SourceBadge.svelte';
   import PageImage from '../ui/PageImage.svelte';
+  import { CONTENT_TYPES } from '../../lib/labels.ts';
 
   let { opened, d = $bindable() }: { opened: Opened; d: Draft } = $props();
   const pages = $derived(opened.manifest.pages);
   const total = $derived(pages.length);
-  const TYPES = [
-    { id: 'chapter', label: 'Capítulo' }, { id: 'episode', label: 'Episodio' }, { id: 'cover', label: 'Portada' },
-    { id: 'preface', label: 'Prefacio' }, { id: 'extra', label: 'Extra' }, { id: 'afterword', label: 'Epílogo' }, { id: 'other', label: 'Otro' },
-  ];
+  const TYPES = CONTENT_TYPES;
   const fileOf = (i: number) => opened.files.find((f) => f.name === pages[i]?.image);
   const sorted = $derived([...d.chapters.value].sort((a, b) => a.startPage - b.startPage));
   const endOf = (c: ChapterDraft) => {

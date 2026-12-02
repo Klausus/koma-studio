@@ -62,18 +62,6 @@
     screen = 'editor';
   }
 
-  /**
-   * Volver al asistente desde el editor: el idioma de las imágenes es el del documento actual (en el
-   * editor se puede haber añadido o cambiado la transcripción), no el que se detectó al abrir.
-   */
-  function backToWizard(doc: Manifest, ex: { name: string; data: unknown }[]) {
-    manifest = doc;
-    extra = ex;
-    const img = doc.translations?.find((t) => t.lettering === 'image');
-    if (draft && (img?.lang ?? '') !== draft.lang.value) draft = { ...draft, lang: { ...draft.lang, value: img?.lang ?? '', edited: true } };
-    screen = 'wizard';
-  }
-
   /** Seguir con lo que quedó en la copia local: directamente al editor, con sus datos en el asistente. */
   async function recover() {
     // Los mapas de profundidad de la copia local sustituyen a los del archivo.
@@ -141,7 +129,7 @@
 {:else if screen === 'wizard' && opened && draft}
   <Wizard {opened} {draft} onfinish={finishWizard} oncancel={() => { screen = 'home'; }} />
 {:else if screen === 'editor' && opened && manifest && draft && session}
-  <Editor {opened} {manifest} {session} {extra} onwizard={backToWizard} onsettings={() => (settingsOpen = true)} onclose={() => { screen = 'home'; }} />
+  <Editor {opened} {manifest} {session} {extra} onsettings={() => (settingsOpen = true)} onclose={() => { screen = 'home'; }} />
 {/if}
 
 {#if settingsOpen}

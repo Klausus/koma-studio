@@ -84,40 +84,80 @@ export function buildDraft(o: Opened): Draft {
   };
 }
 
+/**
+ * El borrador de la ficha de un documento que ya se está editando: lo que dice el documento, sin
+ * deducir nada (ni del nombre del archivo ni de la forma de las páginas), para no guardar sin querer
+ * lo que el usuario no ha visto.
+ */
+export function draftFromDoc(o: Opened, m: Manifest): Draft {
+  const d = buildDraft({ ...o, manifest: m, isKoma: true, warnings: [] });
+  const md = m.metadata ?? {};
+  const categories = md.categories ?? [];
+  d.layout = { value: md.layout ?? 'paged' };
+  d.readingDirection = { value: md.readingDirection ?? 'ltr' };
+  d.formats = { value: categories.filter((c) => (FORMATS as readonly string[]).includes(c)) };
+  for (const k of ['series', 'title', 'number'] as const) if (d[k].source === 'filename') d[k] = { value: '' };
+  if (d.unitType.source === 'filename') d.unitType = { value: 'volume' };
+  d.chapterRange = undefined;
+  return d;
+}
+
 /** Sentido de lectura habitual de cada tradición. */
 export const defaultDirection = (t: Tradition | undefined): 'ltr' | 'rtl' => (t === 'manga' ? 'rtl' : 'ltr');
 
-/** Aplica el borrador al manifiesto (devuelve uno nuevo). */
-export function applyDraft(m: Manifest, d: Draft): Manifest {
-  const out: Manifest = structuredClone(m);
+/**
+ * Un texto en varios idiomas con el de un idioma cambiado: el borrador muestra el primero, así que se
+ * escribe en ese mismo (o en `lang` si no había ninguno o era «und»). Los demás idiomas se conservan.
+ */
+function setLoc(old: Record<string, string> | undefined, lang: string, value: string, sameKey = true): Record<string, string> | undefined {
+  const rest = { ...(old ?? {}) };
+  const first = Object.keys(rest)[0];
+  const key = sameKey && first && first !== 'und' ? first : lang;
+  delete rest.und;
+  delete rest[key];
+  const v = value.trim();
+  const out = v ? { [key]: v, ...rest } : rest;
+  return Object.keys(out).length ? out : undefined;
+}
+
+/** Aplica al manifiesto la ficha del borrador: tipo, lectura, obra, créditos y sinopsis (devuelve los metadatos nuevos). */
+export function applyMetadata(m: Manifest, d: Draft): NonNullable<Manifest['metadata']> {
   const lang = d.lang.value ? canonicalLang(d.lang.value) : 'und';
-  const md = { ...(out.metadata ?? {}) };
+  const md = structuredClone(m.metadata ?? {});
   const text = (v: string) => v.trim();
-  const loc = (v: string) => (text(v) ? { [lang]: text(v) } : undefined);
   const tl = d.textLang.value ? canonicalLang(d.textLang.value) : lang;
-  const locText = (v: string) => (text(v) ? { [tl]: text(v) } : undefined);
 
   md.readingDirection = d.readingDirection.value;
   md.layout = d.layout.value;
   const categories = [...(d.tradition.value ? [d.tradition.value] : []), ...d.formats.value];
   if (categories.length) md.categories = [...new Set(categories)]; else delete md.categories;
-  const series = loc(d.series.value);
-  md.series = { ...(md.series ?? {}), ...(series ? { title: series } : {}) };
-  const ss = locText(d.seriesSynopsis.value);
+  const series = setLoc(md.series?.title, lang, d.series.value);
+  md.series = { ...(md.series ?? {}) };
+  if (series) md.series.title = series; else delete md.series.title;
+  const ss = setLoc(md.series.synopsis, tl, d.seriesSynopsis.value, false);
   if (ss) md.series.synopsis = ss; else delete md.series.synopsis;
   if (!md.series.title && !md.series.id && !md.series.synopsis) delete md.series;
-  const title = loc(d.title.value);
+  const title = setLoc(md.title, lang, d.title.value);
   if (title) md.title = title; else delete md.title;
   if (text(d.number.value) || d.unitType.value === 'oneshot') md.unit = { type: d.unitType.value, ...(text(d.number.value) ? { number: text(d.number.value) } : {}) };
   else delete md.unit;
-  const syn = locText(d.synopsis.value);
+  const syn = setLoc(md.synopsis, tl, d.synopsis.value, false);
   if (syn) md.synopsis = syn; else delete md.synopsis;
   const creators = d.creators.value.filter((c) => Object.values(c.name).some((n) => n.trim()) && c.roles.length);
   if (creators.length) md.creators = creators; else delete md.creators;
   if (d.genres.value.length) md.genres = [...d.genres.value]; else delete md.genres;
   const tags = d.tags.value.split(/[,;]/).map((t) => t.trim()).filter(Boolean);
+  // Las etiquetas se muestran todas juntas: se guardan en el idioma de los textos.
   if (tags.length) md.tags = { [tl]: [...new Set(tags)] }; else delete md.tags;
-  out.metadata = md;
+  return md;
+}
+
+/** Aplica el borrador al manifiesto (devuelve uno nuevo). */
+export function applyDraft(m: Manifest, d: Draft): Manifest {
+  const out: Manifest = structuredClone(m);
+  const lang = d.lang.value ? canonicalLang(d.lang.value) : 'und';
+  const text = (v: string) => v.trim();
+  out.metadata = applyMetadata(m, d);
 
   // Idioma de las imágenes: la traducción rotulada en la imagen.
   const others = (out.translations ?? []).filter((t) => t.lettering !== 'image');

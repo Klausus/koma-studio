@@ -34,6 +34,14 @@ export const UNIT_TYPES: { id: string; label: string; hint: string }[] = [
   { id: 'special', label: 'Especial', hint: 'Extra, recopilatorio especial…' },
 ];
 
+/** Tipos de entrada del índice (spec §4.3). */
+export const CONTENT_TYPES: { id: string; label: string }[] = [
+  { id: 'chapter', label: 'Capítulo' }, { id: 'episode', label: 'Episodio' }, { id: 'cover', label: 'Portada' },
+  { id: 'preface', label: 'Prefacio' }, { id: 'extra', label: 'Extra' }, { id: 'afterword', label: 'Epílogo' }, { id: 'credits', label: 'Créditos' },
+  { id: 'toc', label: 'Índice' }, { id: 'preview', label: 'Avance' }, { id: 'ad', label: 'Publicidad' }, { id: 'other', label: 'Otro' },
+];
+export const contentTypeLabel = (t: string) => CONTENT_TYPES.find((x) => x.id === t)?.label ?? t;
+
 /** Idiomas habituales para elegir con un toque; el resto se escribe. */
 export const COMMON_LANGS = ['es-ES', 'es-419', 'en', 'ja', 'ko', 'zh-Hans', 'zh-Hant', 'fr', 'it', 'de', 'pt-BR', 'ca'];
 

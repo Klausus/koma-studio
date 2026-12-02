@@ -4,7 +4,7 @@
   import type { Opened } from '../lib/open.ts';
   import { EditorState, fingerprint } from '../lib/editor.svelte.ts';
   import { detectPage, detectStrip, detectTexts } from '../lib/detect.ts';
-  import { categoryLabel, genreLabel, langName } from '../lib/labels.ts';
+  import { categoryLabel, contentTypeLabel, genreLabel, langName } from '../lib/labels.ts';
   import PageImage from './ui/PageImage.svelte';
   import Canvas from './editor/Canvas.svelte';
   import Toolbar from './editor/Toolbar.svelte';
@@ -25,18 +25,20 @@
   import Reader from './reader/Reader.svelte';
   import StripView from './editor/StripView.svelte';
   import RecutDialog from './editor/RecutDialog.svelte';
+  import ContentsList from './editor/ContentsList.svelte';
+  import FichaDialog from './editor/FichaDialog.svelte';
   import { madeFile, madeImages, nameTramos, outputType, renamedFile, renderTramos, type RecutFormat } from '../lib/recut.ts';
   import type { Session } from '../lib/session.svelte.ts';
   import { ValidationContext, type Issue } from '../lib/validate.ts';
   import { canPickFolder, hasFile, pickFolder, pickTarget, saveCbz, saveSidecarSet, sidecarSet, suggestedName, type SaveKind, type Target } from '../lib/save.ts';
   import { dropRecovery, saveImagesRecovery, saveRecovery, savePackRecovery } from '../lib/recovery.ts';
 
-  let { opened, manifest, extra, session, onwizard, onclose, onsettings }: {
+  let { opened, manifest, extra, session, onclose, onsettings }: {
     opened: Opened; manifest: Manifest; extra: { name: string; data: unknown }[]; session: Session;
-    onwizard: (doc: Manifest, extra: { name: string; data: unknown }[]) => void; onclose: () => void; onsettings: () => void;
+    onclose: () => void; onsettings: () => void;
   } = $props();
 
-  // El editor trabaja sobre su propia copia; al volver al asistente se la devuelve a la app.
+  // El editor trabaja sobre su propia copia.
   // svelte-ignore state_referenced_locally
   const ed = new EditorState(manifest, extra, opened.pack, opened.files);
   const pages = $derived(ed.doc.pages);
@@ -49,12 +51,14 @@
 
   let canvas = $state<Canvas>();
   let help = $state(false);
-  let tab = $state<'panels' | 'texts' | 'problems'>('panels');
+  type Tab = 'panels' | 'texts' | 'contents' | 'problems';
+  let tab = $state<Tab>('panels');
   let langsOpen = $state(false);
+  let fichaOpen = $state(false);
   /** Las pestañas de viñetas y textos son también la capa que se edita en la página. */
-  function showTab(t: 'panels' | 'texts' | 'problems') {
+  function showTab(t: Tab) {
     tab = t;
-    if (t !== 'problems') { ed.layer = t; if (ed.tool !== 'select' && t === 'texts') ed.tool = 'select'; }
+    if (t === 'panels' || t === 'texts') { ed.layer = t; if (ed.tool !== 'select' && t === 'texts') ed.tool = 'select'; }
   }
   /** Vista de lectura abierta, desde dónde. */
   let reading = $state<{ page: number; panel?: string }>();
@@ -489,7 +493,7 @@
   function onkeydown(e: KeyboardEvent) {
     const target = e.target as HTMLElement;
     if (target.closest('input, textarea, select, [contenteditable]')) return;
-    if (saveOpen || reading || langsOpen || ocrInstall || recut) return;
+    if (saveOpen || reading || langsOpen || ocrInstall || recut || fichaOpen) return;
     if (help) { if (e.key === 'Escape' || e.key === '?') { help = false; e.preventDefault(); } return; }
     if (canvas?.isDrafting() && ['Escape', 'Enter', 'Backspace'].includes(e.key)) return;
     const mod = e.metaKey || e.ctrlKey;
@@ -586,14 +590,14 @@
       {/if}
     </span>
     <button class="btn small ghost" onclick={onsettings} title="Ajustes: OCR e instalación" aria-label="Ajustes">⚙</button>
-    <button class="btn small" onclick={() => onwizard(snapshot(), ed.extras())}>Revisar datos</button>
+    <button class="btn small" onclick={() => (fichaOpen = true)} title="Título, número, tipo de obra, créditos y sinopsis">Ficha</button>
     <button class="btn small" onclick={read} title="Vista de lectura: comprobar el orden viñeta a viñeta (L)">▶ Leer</button>
     <button class="btn small primary" onclick={quickSave} disabled={!!saving} title="Guardar (Ctrl+S)">Guardar</button>
   </header>
 
   <nav class="thumbs" aria-label="Páginas" bind:this={thumbs}>
     {#each pages as p, i (p.id)}
-      {#if chapterAt(i)}<div class="chapter small">{first(chapterAt(i)!.title) ?? `${chapterAt(i)!.type} ${chapterAt(i)!.number ?? ''}`}</div>{/if}
+      {#if chapterAt(i)}<button class="chapter small" onclick={() => { ed.goTo(i); showTab('contents'); }} title="Ver en el índice">{first(chapterAt(i)!.title) ?? `${contentTypeLabel(chapterAt(i)!.type)} ${chapterAt(i)!.number ?? ''}`}</button>{/if}
       <button class="thumb" data-i={i} class:on={i === ed.current} class:spread={p.spread} onclick={() => ed.goTo(i)} aria-label="Página {i + 1}, {p.panels?.length ?? 0} viñetas" aria-current={i === ed.current ? 'page' : undefined}>
         <PageImage file={fileOf(i)} alt="" fit={scrolled ? 'cover' : 'contain'} />
         <span class="n">{i + 1}</span>
@@ -643,6 +647,7 @@
     <div class="tabs" role="tablist">
       <button role="tab" aria-selected={tab === 'panels'} onclick={() => showTab('panels')} title="Viñetas de la página (T)">Viñetas</button>
       <button role="tab" aria-selected={tab === 'texts'} onclick={() => showTab('texts')} title="Bocadillos y textos de la página (T)">Textos</button>
+      <button role="tab" aria-selected={tab === 'contents'} onclick={() => showTab('contents')} title="Capítulos y demás entradas del índice">Índice</button>
       <button role="tab" aria-selected={tab === 'problems'} onclick={() => showTab('problems')}>
         Problemas {#if issues.length}<span class="badge" class:bad={nErrors}>{issues.length}</span>{/if}
       </button>
@@ -650,6 +655,8 @@
     {#if tab === 'panels'}
       <PanelList {ed} file={fileOf(ed.current)} busy={!!job} ondetect={detectHere} ondetectall={detectEmpty} />
       <DepthPanel {ed} busy={!!job} oncompute={computeDepth} />
+    {:else if tab === 'contents'}
+      <ContentsList {ed} {fileOf} {scrolled} />
     {:else if tab === 'texts'}
       <TextList {ed} busy={!!job} onlangs={() => openLangs()} ondetect={detectTextsHere} ondetectall={detectTextsEmpty} onocr={readTexts} />
     {:else}
@@ -662,8 +669,9 @@
         {#if md.categories?.length}<dt>Tipo</dt><dd>{md.categories.map(categoryLabel).join(', ')}</dd>{/if}
         {#if ed.doc.translations?.length}<dt>Idioma</dt><dd>{ed.doc.translations.map((t) => langName(t.lang)).join(', ')}</dd>{/if}
         {#if md.genres?.length}<dt>Géneros</dt><dd>{md.genres.map(genreLabel).join(', ')}</dd>{/if}
-        <dt>Capítulos</dt><dd>{ed.doc.contents?.length ?? 0}</dd>
+        <dt>Índice</dt><dd><button class="link" onclick={() => showTab('contents')}>{ed.doc.contents?.length ?? 0} entrada{ed.doc.contents?.length === 1 ? '' : 's'}</button></dd>
       </dl>
+      <button class="btn small edit-ficha" onclick={() => (fichaOpen = true)}>Editar la ficha</button>
     </details>
   </aside>
 </div>
@@ -681,6 +689,11 @@
 
 {#if recut}
   <RecutDialog doc={snapshot()} plan={recut} cbz={!!opened.cbzEntries} onapply={applyRecut} onclose={() => (recut = undefined)} />
+{/if}
+
+{#if fichaOpen}
+  <FichaDialog {opened} doc={snapshot()} onclose={() => (fichaOpen = false)} onlangs={() => { fichaOpen = false; openLangs(); }}
+    onsave={(md) => { ed.setMetadata(md); fichaOpen = false; ed.toast = { text: 'Ficha guardada', undo: true }; }} />
 {/if}
 
 {#if langsOpen}
@@ -716,12 +729,15 @@
   .state { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
   .state .dot { width: 8px; height: 8px; border-radius: 50%; background: #d08a12; }
   .tabs { display: flex; gap: 2px; padding: 2px; border-radius: 10px; background: var(--surface-2); }
-  .tabs button { flex: 1; display: inline-flex; justify-content: center; align-items: center; gap: 6px; padding: 7px; border: 0; border-radius: 8px; background: none; color: var(--ink-2); font: inherit; font-size: 14px; font-weight: 700; cursor: pointer; }
+  .tabs button { flex: 1 1 auto; display: inline-flex; justify-content: center; align-items: center; gap: 4px; padding: 7px 4px; border: 0; border-radius: 8px; background: none; color: var(--ink-2); font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; }
   .tabs button[aria-selected="true"] { background: var(--surface); color: var(--ink); box-shadow: 0 1px 2px rgb(0 0 0 / 0.12); }
   .badge { min-width: 20px; padding: 0 6px; border-radius: 999px; font-size: 11px; color: #fff; background: #d08a12; }
   .badge.bad { background: var(--accent); }
   .thumbs { overflow-y: auto; min-height: 0; padding: 12px; display: flex; flex-direction: column; gap: 10px; border-right: 1px solid var(--line); background: var(--surface); }
-  .chapter { margin-top: 6px; font-weight: 700; color: var(--accent); }
+  .chapter { margin-top: 6px; padding: 0; border: 0; background: none; font: inherit; font-weight: 700; color: var(--accent); text-align: left; cursor: pointer; }
+  .chapter:hover { text-decoration: underline; }
+  .link { border: 0; background: none; padding: 0; color: inherit; font: inherit; text-decoration: underline; cursor: pointer; }
+  .edit-ficha { margin-top: 10px; }
   .thumb { position: relative; display: block; flex: none; width: 100%; padding: 0; border: 2px solid transparent; border-radius: 6px; overflow: hidden; aspect-ratio: 2 / 3; background: var(--surface-2); cursor: pointer; }
   .thumb.spread { aspect-ratio: 4 / 3; }
   .thumb.on { border-color: var(--accent); }

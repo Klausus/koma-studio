@@ -1,13 +1,16 @@
 <script lang="ts">
+  import { getContext } from 'svelte';
   import type { Source } from '../../lib/draft.ts';
   import { SOURCE_LABEL } from '../../lib/labels.ts';
 
   let { source, edited = false }: { source?: Source; edited?: boolean } = $props();
+  // En la ficha del editor no se dice de dónde salió cada dato (ya está revisado).
+  const hideSource = getContext<boolean>('koma:hide-sources') ?? false;
 </script>
 
 {#if edited}
   <span class="badge user">Cambiado por ti</span>
-{:else if source}
+{:else if source && !hideSource}
   <span class="badge" title="Lo hemos encontrado automáticamente. Compruébalo.">{SOURCE_LABEL[source]}</span>
 {/if}
 

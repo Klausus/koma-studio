@@ -3,7 +3,7 @@
 // Cada cambio guarda cómo estaba la página antes (viñetas, regiones de texto y lo que dicen en cada
 // traducción), así deshacer es inmediato y vuelve a la página donde se hizo.
 import { convertShape, insertOnEdge, longestEdge, removeVertex, translate, center, contains, area, bbox, type ShapeType } from './geometry.ts';
-import { canonicalLang, orderPanels, type DetectedBubble, type InputFile, type PackEntry, type Manifest, type Page, type Panel, type RecutPlan, type Shape, type TextRegion, type TranslationFile, type TranslationRef } from 'koma-js';
+import { canonicalLang, orderPanels, type ContentsEntry, type DetectedBubble, type InputFile, type PackEntry, type Manifest, type Page, type Panel, type RecutPlan, type Shape, type TextRegion, type TranslationFile, type TranslationRef } from 'koma-js';
 
 export type Tool = 'select' | 'rect' | 'ellipse' | 'polygon';
 export type Layer = 'panels' | 'texts';
@@ -223,8 +223,8 @@ export class EditorState {
     if (!this.pending.before.has(page)) this.pending.before.set(page, this.snap(page));
   }
   /** Igual, para cambios de la lista de traducciones. */
-  beginGlobal(label: string) {
-    this.pending ??= { label, before: new Map() };
+  beginGlobal(label: string, merge?: string) {
+    this.pending ??= { label, before: new Map(), merge };
     this.pending.global ??= this.snapGlobal();
   }
   commit() {
@@ -242,6 +242,10 @@ export class EditorState {
       && top.changes.length === 1 && changes.length === 1 && top.changes[0].page === changes[0].page) {
       top.changes[0].after = changes[0].after;
       top.at = now;
+    } else if (p.merge && top?.merge === p.merge && global && top.global && !changes.length && !top.changes.length && now - top.at < 4000 && !this.redoStack.length) {
+      // Escribir en un mismo campo de la ficha o del índice: un solo paso.
+      top.global.after = global.after;
+      top.at = now;
     } else {
       this.undoStack.push({ changes, global, label: p.label, merge: p.merge, at: now });
       if (this.undoStack.length > 300) this.undoStack.shift();
@@ -255,8 +259,8 @@ export class EditorState {
     fn();
     this.commit();
   }
-  changeGlobal(label: string, fn: () => void) {
-    this.beginGlobal(label);
+  changeGlobal(label: string, fn: () => void, merge?: string) {
+    this.beginGlobal(label, merge);
     fn();
     this.commit();
   }
@@ -630,6 +634,128 @@ export class EditorState {
     this.commit();
     for (const id of low) this.review[id] = true;
     return n;
+  }
+
+  // --- Índice (contents) -------------------------------------------------------------------------
+  // Cada entrada va de su página de inicio a la de fin. Al añadir, mover o quitar una, la anterior
+  // se ajusta si iba seguida (sin huecos); los huecos que hubiera se respetan.
+
+  get contents(): ContentsEntry[] { return this.doc.contents ?? []; }
+  private pageIdx(id: string) { return this.doc.pages.findIndex((p) => p.id === id); }
+  /** Entradas ordenadas por su página de inicio, con sus índices de página. */
+  get chapters() {
+    return this.contents.map((c) => ({ c, start: this.pageIdx(c.start), end: this.pageIdx(c.end) })).sort((a, b) => a.start - b.start);
+  }
+  /** La entrada del índice que contiene la página. */
+  chapterAt(i = this.current) { return this.chapters.findLast((x) => x.start <= i && x.end >= i)?.c; }
+  /** Idioma de los títulos del índice: el de las imágenes. */
+  private get titleLang() { return this.refs.find((r) => r.lettering === 'image')?.lang ?? 'und'; }
+
+  /** Deja las entradas en orden, sin solaparse y dentro del cómic. */
+  private fixContents(list: ContentsEntry[]) {
+    const last = this.doc.pages.length - 1;
+    const at = list.map((c) => ({ c, s: this.pageIdx(c.start), e: this.pageIdx(c.end) })).sort((a, b) => a.s - b.s);
+    at.forEach((x, i) => {
+      const next = at[i + 1];
+      let e = x.e < x.s ? x.s : Math.min(x.e, last);
+      if (next && e >= next.s) e = next.s - 1;
+      x.c.end = this.doc.pages[e].id;
+    });
+    if (at.length) this.doc.contents = at.map((x) => x.c); else delete this.doc.contents;
+  }
+
+  /** Empieza una entrada nueva en la página (si no empieza ya otra ahí). Devuelve su id. */
+  addChapter(page = this.current): string | undefined {
+    const list = this.chapters;
+    if (list.some((x) => x.start === page)) return undefined;
+    const prev = list.findLast((x) => x.start < page), next = list.find((x) => x.start > page);
+    const last = this.doc.pages.length - 1;
+    const typed = list.filter((x) => x.start < page && (x.c.type === 'chapter' || x.c.type === 'episode')).at(-1)?.c;
+    const type = typed?.type ?? (this.doc.metadata?.layout === 'scrolled' ? 'episode' : 'chapter');
+    const n = Number(typed?.number);
+    const number = typed ? (Number.isInteger(n) ? String(n + 1) : '') : '1';
+    const used = new Set([...this.doc.pages.flatMap((p) => [p.id, ...(p.panels ?? []).map((v) => v.id), ...(p.texts ?? []).map((t) => t.id)]), ...this.contents.map((c) => c.id)]);
+    const base = number ? `${type === 'episode' ? 'ep' : type === 'chapter' ? 'ch' : 's'}-${number}` : 's';
+    let id = base, k = 2;
+    while (used.has(id) || (id === 's' && base === 's')) id = `${base}-${k++}`;
+    // Hasta donde llegaba la anterior, si iba seguida; si no, hasta la siguiente.
+    const end = prev && prev.end >= page ? prev.end : next ? next.start - 1 : last;
+    this.changeGlobal('añadir capítulo', () => {
+      const entry: ContentsEntry = { id, type, ...(number ? { number } : {}), start: this.doc.pages[page].id, end: this.doc.pages[end].id };
+      if (prev && prev.end >= page) this.doc.contents!.find((c) => c.id === prev.c.id)!.end = this.doc.pages[page - 1].id;
+      this.fixContents([...this.contents, entry]);
+    });
+    return id;
+  }
+
+  /** Cambia la página donde empieza una entrada (entre la anterior y la siguiente). */
+  setChapterStart(id: string, page: number): boolean {
+    const list = this.chapters, k = list.findIndex((x) => x.c.id === id);
+    if (k < 0) return false;
+    const me = list[k], prev = list[k - 1], next = list[k + 1];
+    if (page === me.start || (prev && page <= prev.start) || (next && page >= next.start) || page < 0 || page >= this.doc.pages.length) return false;
+    this.changeGlobal('mover el inicio del capítulo', () => {
+      const cs = this.doc.contents!;
+      // La anterior, si iba seguida, sigue llegando justo hasta esta.
+      if (prev && prev.end === me.start - 1) cs.find((c) => c.id === prev.c.id)!.end = this.doc.pages[page - 1].id;
+      const c = cs.find((x) => x.id === id)!;
+      c.start = this.doc.pages[page].id;
+      if (me.end < page) c.end = this.doc.pages[next ? next.start - 1 : this.doc.pages.length - 1].id;
+      this.fixContents(cs);
+    });
+    return true;
+  }
+
+  /** Cambia el tipo, el número o el título (en el idioma de las imágenes) de una entrada. */
+  updateChapter(id: string, patch: { type?: string; number?: string; title?: string }) {
+    const field = Object.keys(patch)[0] ?? '';
+    this.changeGlobal('editar el índice', () => {
+      const c = this.doc.contents?.find((x) => x.id === id);
+      if (!c) return;
+      if (patch.type !== undefined) c.type = patch.type;
+      if (patch.number !== undefined) { if (patch.number.trim()) c.number = patch.number.trim(); else delete c.number; }
+      if (patch.title !== undefined) {
+        const t = { ...(c.title ?? {}) };
+        const key = Object.keys(t).find((k) => k !== 'und') ?? this.titleLang;
+        delete t.und;
+        if (patch.title.trim()) t[key] = patch.title; else delete t[key];
+        if (Object.keys(t).length) c.title = t; else delete c.title;
+      }
+    }, `contents:${id}:${field}`);
+  }
+
+  /** Título de una entrada en una traducción (fichero de traducción, `contents`). */
+  chapterTitleIn(id: string, tr = this.active) { return tr ? this.files[tr]?.contents?.[id] ?? '' : ''; }
+  setChapterTitleIn(id: string, value: string, tr = this.active) {
+    if (!tr || !this.ensureFile(tr)) return;
+    this.changeGlobal('traducir el índice', () => {
+      const f = this.files[tr];
+      const map = { ...(f.contents ?? {}) };
+      if (value.trim()) map[id] = value; else delete map[id];
+      if (Object.keys(map).length) f.contents = map; else delete f.contents;
+    }, `contents:${tr}:${id}`);
+  }
+
+  /** Quita una entrada: la anterior, si iba seguida, se alarga hasta donde llegaba esta. */
+  removeChapter(id: string) {
+    const list = this.chapters, k = list.findIndex((x) => x.c.id === id);
+    if (k < 0) return;
+    const me = list[k], prev = list[k - 1];
+    this.changeGlobal('quitar capítulo', () => {
+      const cs = this.doc.contents!.filter((c) => c.id !== id);
+      if (prev && prev.end === me.start - 1) cs.find((c) => c.id === prev.c.id)!.end = this.doc.pages[me.end].id;
+      this.fixContents(cs);
+      // Y su título y sinopsis en las traducciones (si no, serían claves sin entrada: S3).
+      for (const f of Object.values(this.files)) {
+        if (f.contents) { delete f.contents[id]; if (!Object.keys(f.contents).length) delete f.contents; }
+        if (f.contentsSynopsis) { delete f.contentsSynopsis[id]; if (!Object.keys(f.contentsSynopsis).length) delete f.contentsSynopsis; }
+      }
+    });
+  }
+
+  /** Cambia la ficha (metadatos) de una vez. */
+  setMetadata(md: Manifest['metadata']) {
+    this.changeGlobal('editar la ficha', () => { if (md && Object.keys(md).length) this.doc.metadata = clone(md); else delete this.doc.metadata; });
   }
 
   // --- Traducciones ---------------------------------------------------------------------------
