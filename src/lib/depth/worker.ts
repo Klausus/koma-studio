@@ -53,6 +53,7 @@ self.onmessage = async (ev: MessageEvent<DepthRequest>) => {
       ort.env.wasm.wasmBinary = m.wasm;
       ort.env.wasm.wasmPaths = m.wasmPaths;
       ort.env.wasm.numThreads = 1;
+      ort.env.logLevel = 'error';
       const session = await ort.InferenceSession.create(new Uint8Array(m.model), {
         executionProviders: [m.gpu ? 'webgpu' : 'wasm'],
         // El modelo fp16 no admite todas las optimizaciones del grafo.

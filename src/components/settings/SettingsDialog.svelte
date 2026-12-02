@@ -3,6 +3,7 @@
   import OcrPacks from './OcrPacks.svelte';
   import DepthSettings from './DepthSettings.svelte';
   import CpuWorkers from './CpuWorkers.svelte';
+  import DictSettings from './DictSettings.svelte';
   import { install, pwa } from '../../lib/pwa.svelte.ts';
   import { ocr, refreshOcr } from '../../lib/ocr/install.svelte.ts';
   import { mb } from '../../lib/ocr/format.ts';
@@ -34,6 +35,7 @@
       <h3>Reconocimiento de texto (OCR)</h3>
       <p class="small muted">Lee el texto de los bocadillos para transcribirlo. Funciona en tu equipo con <b>PaddleOCR</b> (PP-OCRv5): instala el motor y los idiomas que vayas a usar. Se descargan una vez desde la propia aplicación y después funcionan sin conexión.</p>
       <OcrPacks />
+      <DictSettings />
       <CpuWorkers note="Al leer varias páginas, se leen tantas a la vez. Es el mismo ajuste que el de la profundidad en la CPU." />
     </section>
 

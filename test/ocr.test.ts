@@ -106,3 +106,39 @@ test('ortografía: signos de apertura que faltan o se leyeron como «i»', () =>
   assert.equal(fixInvertedMarks('¿DE VERDAD?!').text, '¿DE VERDAD?!');
   assert.equal(fixInvertedMarks('YA, TIENES RAZÓN.').changed, false);
 });
+
+test('español: letras, acentos, diéresis, signos permitidos y paréntesis', async () => {
+  const { cleanSpanish, oneAccent } = await import('../src/lib/ocr/spanish.ts');
+  const c = (t: string) => cleanSpanish(t).text;
+  assert.equal(c('PINGÜINO Y CIGÜEÑA'), 'PINGUINO Y CIGUEÑA', 'diéresis fuera, Ñ se queda');
+  assert.equal(c('ÀQUÍ ÊSTÁ'), 'AQUÍ ESTÁ', 'cualquier acento en vocal es agudo, y uno por palabra');
+  assert.equal(oneAccent('ÁQUÍ'), 'AQUÍ');
+  assert.equal(c('ŠEÑOR ĆAMARA FRANÇA'), 'SEÑOR CAMARA FRANÇA', 'consonantes sin marcas, salvo Ñ y Ç');
+  assert.equal(c('¡HOLA! (EN VOZ BAJA) ¿QUÉ TAL?'), '¡HOLA! EN VOZ BAJA ¿QUÉ TAL?', 'paréntesis fuera');
+  assert.equal(c('ESPERA… “ADIÓS”: 15 AÑOS; ¡S-SÍ! #@*'), 'ESPERA... "ADIÓS": 15 AÑOS; ¡S-SÍ!', 'signos permitidos, cifras y guion interior');
+  assert.equal(c('ESTO VA A CAM- BIAR'), 'ESTO VA A CAMBIAR', 'palabra partida entre líneas');
+  assert.equal(c('—HOLA—'), '—HOLA—');
+});
+
+test('ortografía: «I» o «L» sueltas delante de una exclamación son el signo de apertura', async () => {
+  const { fixInvertedMarks } = await import('../src/lib/ocr/orthography.ts');
+  assert.equal(fixInvertedMarks('I VAMOS!').text, '¡VAMOS!');
+  assert.equal(fixInvertedMarks('L QUÉ PASA?').text, '¿QUÉ PASA?');
+  assert.equal(fixInvertedMarks('1NO!').text, '¡NO!');
+  assert.equal(fixInvertedMarks('ILUSO!').text, '¡ILUSO!', 'pegada: se añade el signo, pero la I se queda');
+});
+
+test('diccionario: acentos, letra sobrante, letra confundida, signo de apertura y nombres repetidos', async () => {
+  const { correctSpanish, repeatedWords } = await import('../src/lib/ocr/correct.ts');
+  const words = ['lo', 'siento', 'que', 'no', 'es', 'eso', 'mogollón', 'último', 'una', 'explosión', 'vamos', 'pero', 'kaneda'];
+  const lex = { has: (w: string) => words.includes(w), rank: (w: string) => { const i = words.indexOf(w); return i < 0 ? Infinity : i; } };
+  const c = (t: string, known?: Set<string>) => correctSpanish(t, lex, known);
+  assert.equal(c('ESTÁ SANGRANDO MOGOLLON').text, 'ESTÁ SANGRANDO MOGOLLÓN', 'acento');
+  assert.equal(c('¿ZUNA EXPLOSIÓN?').text, '¿UNA EXPLOSIÓN?', 'letra sobrante al principio');
+  assert.equal(c('PERO OLTIMO').text, 'PERO ÚLTIMO', 'letra confundida');
+  assert.equal(c('ILO SIENTO!').text, '¡LO SIENTO!', 'signo de apertura leído como I');
+  assert.equal(c('VAMOS, FLIPO').text, 'VAMOS, FLIPO', 'una vocal final no es una letra sobrante');
+  const r = c('VAMOS, FLIPO');
+  assert.deepEqual(r.unknown, ['FLIPO'], 'lo que no sabe corregir, se marca');
+  assert.deepEqual(c('TETSUO, VAMOS', repeatedWords(['TETSUO', 'TETSUO!'])).unknown, [], 'los nombres que se repiten valen');
+});

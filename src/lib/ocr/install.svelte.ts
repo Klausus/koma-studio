@@ -2,6 +2,7 @@
 // del navegador, con progreso, y desde entonces funcionan sin conexión (el service worker los sirve
 // de ahí). Quitar un paquete borra sus ficheros de esa caché.
 import { DEPTH_MODELS, MODELS, RUNTIME, RUNTIME_GPU, modelFor, packSize, type OcrPack } from './packs.ts';
+import { DICTS } from './dictionaries.ts';
 
 const CACHE = 'koma-ocr';
 const url = (path: string) => new URL(path, document.baseURI).href;
@@ -20,7 +21,7 @@ export async function refreshOcr() {
   if (!('caches' in window)) { ocr.checked = true; return; }
   const cache = await caches.open(CACHE);
   const installed: Record<string, boolean> = {};
-  for (const p of [RUNTIME, RUNTIME_GPU, ...MODELS, ...DEPTH_MODELS]) {
+  for (const p of [RUNTIME, RUNTIME_GPU, ...MODELS, ...DEPTH_MODELS, ...DICTS]) {
     installed[p.id] = (await Promise.all(p.files.map((f) => cache.match(url(f.path))))).every(Boolean);
   }
   ocr.installed = installed;

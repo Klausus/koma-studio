@@ -38,7 +38,9 @@ Lee el texto de los bocadillos y lo escribe en la transcripción. Funciona en tu
 - **No va dentro de la aplicación.** El motor (15 MB) y cada idioma (8–17 MB) se instalan cuando hacen falta. Hay tres formas: desde la portada, que lo ofrece al empezar; desde el editor, al pulsar «Leer el texto»; o desde Ajustes, para elegir motor e idiomas. Se descargan de la propia aplicación y después funcionan sin conexión.
 - **Idiomas:** alfabeto latino (español, inglés, francés…), chino y japonés horizontal, coreano y cirílico. El japonés vertical del manga llegará con manga-ocr, como descarga voluntaria de la aplicación de escritorio.
 - **En segundo plano y en paralelo:** lee en la CPU, en workers (el editor no se bloquea) y varias páginas a la vez según los núcleos del equipo; se puede cambiar en Ajustes. La GPU y el Neural Engine no compensan con este modelo (medido: la GPU ahorra un 30 % y Core ML lee peor).
-- **Revisión:** los textos leídos con poca seguridad se marcan como «Revisar».
+- **Español:** solo letras (con Ñ y Ç), acentos agudos en las vocales (uno por palabra), cifras y los signos . , ; : ! ? ¡ ¿, comillas y guion; sin diéresis, paréntesis ni símbolos raros. Añade el «¡» o «¿» que falta y une las palabras partidas con guion.
+- **Diccionario (opcional, español):** revisa las palabras con el diccionario del país de la transcripción (Hunspell de LibreOffice, 23 países) y las palabras más usadas en subtítulos. Corrige lo claro (un acento, una letra de más o confundida, «¡» leído como «I») y marca para revisar lo que no está en el diccionario. Los nombres que se repiten valen.
+- **Revisión:** los textos leídos con poca seguridad, o corregidos o dudosos según el diccionario, se marcan como «Revisar».
 - **Herramienta anotada:** queda en la transcripción (`source.tool`).
 
 `npm run ocr:assets` prepara el motor y los modelos en `public/ocr/`: los modelos se descargan fijados por commit y se comprueba su huella SHA-256. Lo hacen solos `npm run dev` y `npm run build`.
@@ -93,4 +95,4 @@ Svelte 5, Vite y TypeScript. Sin dependencias de interfaz ni fuentes descargadas
 
 MIT o Apache-2.0, a tu elección.
 
-Para el OCR se distribuyen los modelos PP-OCRv5 de PaddlePaddle (Apache-2.0) y ONNX Runtime Web (MIT); para la profundidad, Depth Anything V2 Small (Apache-2.0).
+Para el OCR se distribuyen los modelos PP-OCRv5 de PaddlePaddle (Apache-2.0), ONNX Runtime Web (MIT), nspell (MIT), los diccionarios de español de LibreOffice (RLA-ES: MPL 1.1, LGPL 3 o GPL 3) y la lista de frecuencias de FrequencyWords (CC BY-SA 4.0); para la profundidad, Depth Anything V2 Small (Apache-2.0).

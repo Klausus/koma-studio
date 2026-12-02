@@ -13,6 +13,8 @@
   import LangsDialog from './editor/LangsDialog.svelte';
   import OcrInstallDialog from './editor/OcrInstallDialog.svelte';
   import { missing, missingFor, ocr, refreshOcr } from '../lib/ocr/install.svelte.ts';
+  import { dictPacksFor, loadLexicon } from '../lib/ocr/lexicon.svelte.ts';
+  import { correctSpanish, repeatedWords } from '../lib/ocr/correct.ts';
   import { estimatePages, stop as stopDepth } from '../lib/depth/engine.ts';
   import { BACKEND_LABEL, chosen, depthSettings, detect, markGpuBad, packsFor, workersFor } from '../lib/depth/device.svelte.ts';
   import DepthPanel from './editor/DepthPanel.svelte';
@@ -304,8 +306,9 @@
     const pack = modelFor(img.lang);
     if (!pack) { ed.toast = { text: `Aún no hay OCR para ${langName(img.lang).toLowerCase()}` }; return; }
     if (!ocr.checked) await refreshOcr();
-    const missing = missingFor(img.lang);
-    if (missing.length) { ocrInstall = { packs: missing, lang: img.lang, then: () => readTexts(scope, id) }; return; }
+    // El motor, el idioma y, si la revisión con diccionario está activada, los diccionarios.
+    const toInstall = [...missingFor(img.lang), ...missing(dictPacksFor(img.lang))];
+    if (toInstall.length) { ocrInstall = { packs: toInstall, lang: img.lang, then: () => readTexts(scope, id) }; return; }
 
     // Qué leer: la región pedida (aunque ya tenga texto) o las que no tienen transcripción.
     const has = (tid: string) => !!ed.files[img.id]?.texts[tid];
@@ -351,11 +354,30 @@
       ed.toast = { text: `No se ha podido leer el texto: ${(e as Error).message}` };
     }
     const cancelled = ctrl.signal.aborted;
+    // Revisión con diccionario (opcional, español): corrige lo claro y marca para revisar el resto.
+    let corrected = 0;
+    if (dictPacksFor(img.lang).length && results.size) {
+      try {
+        if (job) job.title = 'Revisando las palabras…';
+        const lex = await loadLexicon(img.lang);
+        const read = [...results.values()].flatMap((r) => Object.values(r));
+        // Valen las palabras repetidas en lo leído (nombres propios) y las de la transcripción ya hecha.
+        const known = repeatedWords(read);
+        for (const t of Object.values(ed.files[img.id]?.texts ?? {})) for (const m of t.matchAll(/\p{L}{2,}/gu)) known.add(m[0].toLocaleLowerCase('es'));
+        for (const out of results.values()) for (const [rid, t] of Object.entries(out)) {
+          const r = correctSpanish(t, lex, known);
+          if (r.fixes.length) { out[rid] = r.text; corrected++; }
+          if ((r.fixes.length || r.unknown.length) && !low.includes(rid)) low.push(rid);
+        }
+      } catch (e) {
+        ed.toast = { text: `No se ha podido usar el diccionario: ${(e as Error).message}` };
+      }
+    }
     job = undefined;
     const n = ed.applyOcr(results, img.id, toolName(pack), low);
     // Se ve lo leído: la transcripción pasa a ser la que se edita.
     if (n) ed.active = img.id;
-    if (n) ed.toast = { text: `${cancelled ? 'Lectura parada. ' : ''}${n} texto${n === 1 ? '' : 's'} leído${n === 1 ? '' : 's'}${low.length ? ` · ${low.length} para revisar` : ''}`, undo: true };
+    if (n) ed.toast = { text: `${cancelled ? 'Lectura parada. ' : ''}${n} texto${n === 1 ? '' : 's'} leído${n === 1 ? '' : 's'}${corrected ? ` · ${corrected} corregido${corrected === 1 ? '' : 's'} con el diccionario` : ''}${low.length ? ` · ${low.length} para revisar` : ''}`, undo: true };
     else if (!ed.toast) ed.toast = { text: cancelled ? 'Lectura cancelada' : 'No se ha podido leer texto en esas regiones' };
   }
 

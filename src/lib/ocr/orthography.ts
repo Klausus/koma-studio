@@ -6,8 +6,10 @@ const INVERTED = ['es', 'gl', 'ast'];
 export const usesInvertedMarks = (lang?: string) => !!lang && INVERTED.includes(lang.toLowerCase().split('-')[0]);
 
 /**
- * Añade el signo de apertura que falta a cada frase que acaba en «!» o «?». Una «i», «l» o «|»
- * minúscula al principio de la frase (en un texto en mayúsculas) es el signo mal leído y se cambia.
+ * Añade el signo de apertura que falta a cada frase que acaba en «!» o «?». Una «i», «l», «|» o «1»
+ * al principio de la frase (en un texto en mayúsculas) es el signo mal leído y se cambia; también una
+ * «I» o «L» mayúsculas sueltas, separadas de la palabra. Si van pegadas («ILO SIENTO!»), solo el
+ * diccionario puede decidir (dictionary.ts).
  */
 export function fixInvertedMarks(text: string): { text: string; changed: boolean } {
   const chunks = text.match(/[^.!?…]*[.!?…]+|[^.!?…]+$/g) ?? [text];
@@ -23,7 +25,7 @@ export function fixInvertedMarks(text: string): { text: string; changed: boolean
     open = { '!': false, '?': false };
     if (wasOpen) return chunk;
     changed = true;
-    const m = /^(\s*[«"'—–-]?\s*)([il|]\s?(?=\p{Lu}))?/u.exec(chunk)!;
+    const m = /^(\s*[«"'—–-]?\s*)((?:[il|1]\s?|[IL]\s)(?=\p{Lu}))?/u.exec(chunk)!;
     return `${m[1]}${opener[end]}${chunk.slice(m[0].length)}`;
   });
   return { text: out.join(''), changed };

@@ -8,6 +8,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DEPTH_MODELS, MODELS, RUNTIME, RUNTIME_GPU } from '../src/lib/ocr/packs.ts';
+import { DICTS } from '../src/lib/ocr/dictionaries.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const pub = (p: string) => join(root, 'public', p);
@@ -67,4 +68,16 @@ for (const d of DEPTH_MODELS) {
     console.log('ok');
   }
 }
-console.log('OCR: motor y modelos listos en public/ocr/');
+// Diccionarios del OCR en español (frecuencias y Hunspell por país).
+for (const d of DICTS) {
+  for (const [i, f] of d.files.entries()) {
+    const { url, sha256: hash } = d.urls[i];
+    const dest = pub(f.path);
+    mkdirSync(dirname(dest), { recursive: true });
+    if (existsSync(dest) && sha256(readFileSync(dest)) === hash) continue;
+    const bytes = new Uint8Array(await (await fetch(url)).arrayBuffer());
+    if (sha256(bytes) !== hash) throw new Error(`${d.id}: la huella de ${f.path} no coincide`);
+    writeFileSync(dest, bytes);
+  }
+}
+console.log('OCR: motor, modelos y diccionarios listos en public/ocr/');

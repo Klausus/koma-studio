@@ -3,6 +3,7 @@
 import type { Shape } from 'koma-js';
 import { joinLines, keepLine, letterHeight, lineParts, textLines } from './lines.ts';
 import { fixInvertedMarks, usesInvertedMarks } from './orthography.ts';
+import { cleanSpanish, isSpanish } from './spanish.ts';
 
 export interface Rgba { width: number; height: number; data: Uint8Array | Uint8ClampedArray }
 
@@ -139,6 +140,8 @@ export async function readRegion(page: Rgba, shape: Shape, read: LineReader, lan
     return close === '!' ? '¡' : close === '?' ? '¿' : g;
   });
   let confidence = out.length ? out.reduce((a, r) => a + r.confidence * r.text.length, 0) / Math.max(1, out.reduce((a, r) => a + r.text.length, 0)) : 0;
+  // Reglas del español: letras, acentos y signos permitidos (spanish.ts).
+  if (isSpanish(lang)) text = cleanSpanish(text).text;
   if (spanish) {
     // Antes de pasar a mayúsculas: una «i» minúscula al principio de una frase es «¡» mal leído.
     const fixed = fixInvertedMarks(text);

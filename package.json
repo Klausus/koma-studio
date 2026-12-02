@@ -21,6 +21,7 @@
     "ajv-formats": "^3.0.1",
     "image-size": "^2.3.0",
     "koma-js": "file:../koma-js",
+    "nspell": "^2.1.5",
     "onnxruntime-web": "^1.31.1"
   },
   "devDependencies": {

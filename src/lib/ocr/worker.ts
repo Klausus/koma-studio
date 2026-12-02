@@ -42,6 +42,8 @@ self.onmessage = async (ev: MessageEvent<OcrRequest>) => {
       ort.env.wasm.wasmBinary = m.wasm;
       ort.env.wasm.wasmPaths = m.wasmPaths;
       ort.env.wasm.numThreads = 1;
+      // Sin los avisos de carga del modelo (inicializadores sin usar), que el navegador muestra como errores.
+      ort.env.logLevel = 'error';
       const session = await ort.InferenceSession.create(new Uint8Array(m.model), { executionProviders: ['wasm'], graphOptimizationLevel: 'all' });
       return { ort, session, chars: m.chars };
     })();

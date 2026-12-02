@@ -8,7 +8,7 @@
 
   async function install(p: OcrPack) {
     // Un modelo necesita su motor (el de la GPU o el de la CPU): se instalan juntos.
-    const engine = p === DEPTH_F16 || p === DEPTH_F32 ? RUNTIME_GPU : p === RUNTIME || p === RUNTIME_GPU ? undefined : RUNTIME;
+    const engine = p === DEPTH_F16 || p === DEPTH_F32 ? RUNTIME_GPU : p === RUNTIME || p === RUNTIME_GPU || p.id.startsWith('dict-') ? undefined : RUNTIME;
     const list = engine && !ocr.installed[engine.id] ? [engine, p] : [p];
     await installPacks(list).catch(() => {});
   }
