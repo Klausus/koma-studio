@@ -3,9 +3,10 @@
   // que admita), cuántas páginas a la vez en la CPU, y los modelos que necesita cada vía.
   import { onMount } from 'svelte';
   import OcrPacks from './OcrPacks.svelte';
+  import CpuWorkers from './CpuWorkers.svelte';
   import { DEPTH, DEPTH_F16, DEPTH_F32, RUNTIME_GPU } from '../../lib/ocr/packs.ts';
   import {
-    available, BACKEND_LABEL, chosen, depthSettings, detect, forgetBadGpu, packsFor, setMode, setWorkers, workersFor,
+    available, BACKEND_LABEL, chosen, depthSettings, detect, forgetBadGpu, packsFor, setMode,
     type DepthBackend, type DepthMode,
   } from '../../lib/depth/device.svelte.ts';
 
@@ -17,7 +18,6 @@
   const bad = $derived(info?.gpu ? depthSettings.badGpu?.[info.gpu.name] : undefined);
   const ALL: DepthBackend[] = ['gpu-f16', 'gpu-f32', 'cpu'];
   const why = (b: DepthBackend) => !info ? '' : b === 'cpu' ? '' : !info.gpu ? info.gpuWhy ?? 'Sin GPU' : bad ? `La GPU ${bad}` : b === 'gpu-f16' && !info.gpu.f16 ? 'Esta GPU no admite media precisión (shader-f16)' : '';
-  const workers = $derived.by(() => { void depthSettings.workers; return info ? workersFor(info) : 1; });
   const needed = $derived(using ? packsFor(using).map((p) => p.id) : []);
 </script>
 
@@ -50,12 +50,7 @@
     </fieldset>
 
     {#if using === 'cpu'}
-      <label class="row small">
-        Páginas a la vez en la CPU
-        <input type="number" min="1" max={info.cores} value={workers} onchange={(e) => setWorkers(Number(e.currentTarget.value) || undefined)} />
-        {#if depthSettings.workers}<button class="link" onclick={() => setWorkers(undefined)}>Automático</button>{:else}<span class="muted">(automático)</span>{/if}
-      </label>
-      <p class="small muted">Cada página a la vez ocupa unos 250 MB de memoria.</p>
+      <CpuWorkers note="Cada página a la vez ocupa unos 250 MB de memoria. Es el mismo ajuste que el del OCR." />
     {/if}
   {/if}
 
@@ -72,8 +67,6 @@
   legend { padding: 0 4px; font-weight: 700; }
   .opt { display: flex; gap: 8px; align-items: baseline; cursor: pointer; }
   .opt.off { opacity: 0.55; cursor: default; }
-  .row { display: flex; align-items: center; gap: 8px; }
-  .row input { width: 64px; }
   .link { border: 0; background: none; color: var(--accent); font: inherit; cursor: pointer; padding: 0; text-decoration: underline; }
   p { margin: 0; }
 </style>

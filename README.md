@@ -37,6 +37,7 @@ Lee el texto de los bocadillos y lo escribe en la transcripción. Funciona en tu
 
 - **No va dentro de la aplicación.** El motor (15 MB) y cada idioma (8–17 MB) se instalan cuando hacen falta. Hay tres formas: desde la portada, que lo ofrece al empezar; desde el editor, al pulsar «Leer el texto»; o desde Ajustes, para elegir motor e idiomas. Se descargan de la propia aplicación y después funcionan sin conexión.
 - **Idiomas:** alfabeto latino (español, inglés, francés…), chino y japonés horizontal, coreano y cirílico. El japonés vertical del manga llegará con manga-ocr, como descarga voluntaria de la aplicación de escritorio.
+- **En segundo plano y en paralelo:** lee en la CPU, en workers (el editor no se bloquea) y varias páginas a la vez según los núcleos del equipo; se puede cambiar en Ajustes. La GPU y el Neural Engine no compensan con este modelo (medido: la GPU ahorra un 30 % y Core ML lee peor).
 - **Revisión:** los textos leídos con poca seguridad se marcan como «Revisar».
 - **Herramienta anotada:** queda en la transcripción (`source.tool`).
 

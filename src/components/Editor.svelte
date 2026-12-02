@@ -17,7 +17,7 @@
   import { BACKEND_LABEL, chosen, depthSettings, detect, markGpuBad, packsFor, workersFor } from '../lib/depth/device.svelte.ts';
   import DepthPanel from './editor/DepthPanel.svelte';
   import { modelFor, type OcrPack } from '../lib/ocr/packs.ts';
-  import { loadPage, recognize, toolName } from '../lib/ocr/engine.ts';
+  import { readPages, stop as stopOcr, toolName } from '../lib/ocr/engine.ts';
   import Problems from './editor/Problems.svelte';
   import SaveDialog from './editor/SaveDialog.svelte';
   import Reader from './reader/Reader.svelte';
@@ -286,7 +286,7 @@
     if (scope === 'page' && done) ed.showDepth = true;
   }
   class GpuSlow extends Error { constructor() { super('la GPU va más lenta que la CPU'); } }
-  onDestroy(() => stopDepth());
+  onDestroy(() => { stopDepth(); stopOcr(); });
 
   /**
    * Lee el texto de las imágenes y lo escribe en la transcripción (la traducción rotulada en la
@@ -329,22 +329,24 @@
     job = { label: 'leer el texto (OCR)', title: 'Leyendo el texto…', done: 0, total, ctrl };
     const results = new Map<number, Record<string, string>>();
     const low: string[] = [];
+    // En workers, varias páginas a la vez (D32); las formas van como copia simple, sin el estado reactivo.
+    const tasks = [...targets].flatMap(([i, ts]) => {
+      const f = fileOf(i);
+      return f ? [{ index: i, file: f, regions: ts.map((t) => ({ id: t.id, shape: $state.snapshot(t.shape) as TextRegion['shape'] })) }] : [];
+    });
     try {
-      for (const [i, ts] of targets) {
-        if (ctrl.signal.aborted) break;
-        const f = fileOf(i);
-        if (!f) continue;
-        const pixels = await loadPage(f);
-        const out: Record<string, string> = {};
-        for (const t of ts) {
-          if (ctrl.signal.aborted) break;
-          // Copia simple de la forma: leerla píxel a píxel a través del estado reactivo es muy lento.
-          const r = await recognize(pixels, $state.snapshot(t.shape) as TextRegion['shape'], pack, img.lang);
-          if (r.text) { out[t.id] = r.text; if (r.confidence < 0.8) low.push(t.id); }
+      await readPages(tasks, pack, workersFor(await detect()), img.lang, {
+        signal: ctrl.signal,
+        onRegion: (i, id, r) => {
+          if (r.text) {
+            const out = results.get(i) ?? {};
+            out[id] = r.text;
+            results.set(i, out);
+            if (r.confidence < 0.8) low.push(id);
+          }
           if (job) job.done++;
-        }
-        if (Object.keys(out).length) results.set(i, out);
-      }
+        },
+      });
     } catch (e) {
       ed.toast = { text: `No se ha podido leer el texto: ${(e as Error).message}` };
     }
