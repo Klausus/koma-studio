@@ -11,7 +11,7 @@ export interface Box { x0: number; y0: number; x1: number; y1: number }
 export interface LineBox extends Box { blobs: Box[] }
 
 /** Umbral de Otsu sobre el histograma de grises. */
-function otsu(data: Uint8Array): number {
+export function otsu(data: Uint8Array): number {
   const hist = new Float64Array(256);
   for (const v of data) hist[v]++;
   const total = data.length;
@@ -79,42 +79,79 @@ export function textLines(g: Gray, mask?: Uint8Array): LineBox[] {
     blobs.push(b);
   }
   if (!blobs.length) return [];
-  const hs = blobs.filter((b) => b.n >= 4 && b.y1 - b.y0 >= 2).map((b) => b.y1 - b.y0 + 1).sort((a, b) => a - b);
+  // Altura de letra: mediana ponderada por la tinta de cada mancha. Así cientos de puntos de una trama
+  // (poca tinta cada uno) no la hunden por debajo de la de las letras.
+  const hs = blobs.filter((b) => b.n >= 4 && b.y1 - b.y0 >= 2).map((b) => ({ h: b.y1 - b.y0 + 1, n: b.n })).sort((a, b) => a.h - b.h);
   if (!hs.length) return [];
-  const med = hs[hs.length >> 1];
-  const big = blobs.filter((b) => b.y1 - b.y0 + 1 >= med * 0.45);
-  const small = blobs.filter((b) => b.y1 - b.y0 + 1 < med * 0.45);
+  const half = hs.reduce((t, b) => t + b.n, 0) / 2;
+  let acc = 0;
+  const med = hs.find((b) => (acc += b.n) >= half)!.h;
+  // Mucho más altas que una letra: dibujo, contorno o trama cuyos puntos se tocan.
+  const big = blobs.filter((b) => b.y1 - b.y0 + 1 >= med * 0.45 && b.y1 - b.y0 + 1 <= med * 2.2);
+  // Acentos y puntos. Las motas en racimo (más de 4 a menos de una letra) son trama, no signos: unos
+  // puntos suspensivos tienen dos vecinos; la trama, decenas.
+  const tiny = blobs.filter((b) => b.y1 - b.y0 + 1 < med * 0.45);
+  const center = (b: Blob) => [(b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2];
+  const small = tiny.filter((b) => {
+    const [cx, cy] = center(b);
+    let near = 0;
+    for (const o of tiny) { if (o === b) continue; const [ox, oy] = center(o); if (Math.abs(ox - cx) < med && Math.abs(oy - cy) < med && ++near > 4) return false; }
+    return true;
+  });
 
   // Líneas: manchas que se solapan en vertical.
   big.sort((a, b) => (a.y0 + a.y1) - (b.y0 + b.y1));
   const lines: Line[] = [];
   const grow = (l: Line, b: Blob) => { l.x0 = Math.min(l.x0, b.x0); l.x1 = Math.max(l.x1, b.x1); l.y0 = Math.min(l.y0, b.y0); l.y1 = Math.max(l.y1, b.y1); l.blobs.push(b); };
+  // Un trozo mucho más alto que una letra (contorno, dibujo) va aparte: ni se une a una línea ni las
+  // líneas se unen a él (y luego se descarta por alto).
+  const tallBlob = (b: Blob) => b.y1 - b.y0 + 1 > med * 1.6;
+  const tallLines = new Set<Line>();
   for (const b of big) {
     const bh = b.y1 - b.y0 + 1;
-    const line = lines.find((l) => {
+    const line = tallBlob(b) ? undefined : lines.find((l) => {
+      if (tallLines.has(l)) return false;
       const ov = Math.min(l.y1, b.y1) - Math.max(l.y0, b.y0) + 1;
       return ov >= Math.min(bh, l.y1 - l.y0 + 1) * 0.4;
     });
     if (line) grow(line, b);
-    else lines.push({ x0: b.x0, y0: b.y0, x1: b.x1, y1: b.y1, blobs: [b] });
-  }
-  // Acentos y puntos: a la línea más cercana en vertical (si está cerca).
-  for (const s of small) {
-    const cy = (s.y0 + s.y1) / 2, cx = (s.x0 + s.x1) / 2;
-    let best: Line | undefined, bd = Infinity;
-    for (const l of lines) {
-      if (cx < l.x0 - med || cx > l.x1 + med) continue;
-      const d = cy < l.y0 ? l.y0 - cy : cy > l.y1 ? cy - l.y1 : 0;
-      if (d < bd) { bd = d; best = l; }
+    else {
+      const l = { x0: b.x0, y0: b.y0, x1: b.x1, y1: b.y1, blobs: [b] };
+      lines.push(l);
+      if (tallBlob(b)) tallLines.add(l);
     }
-    if (best && bd <= med * 0.8) grow(best, s);
   }
-  // Las «líneas» mucho más bajas que las de texto son trazos sueltos del dibujo.
+  // Una línea se parte donde hay un hueco mucho mayor que el de entre palabras: un trozo de dibujo o
+  // de contorno apartado del texto no se lee junto con él.
+  for (let k = 0; k < lines.length; k++) {
+    const l = lines[k];
+    const bs = [...l.blobs].sort((a, b) => a.x0 - b.x0);
+    let reach = bs[0].x1;
+    const cut = bs.findIndex((b, i) => { if (i === 0) return false; const gap = b.x0 - reach; reach = Math.max(reach, b.x1); return gap > med * 1.5; });
+    if (cut <= 0) continue;
+    const box = (part: Blob[]): Line => ({ x0: Math.min(...part.map((b) => b.x0)), y0: Math.min(...part.map((b) => b.y0)), x1: Math.max(...part.map((b) => b.x1)), y1: Math.max(...part.map((b) => b.y1)), blobs: part });
+    lines.splice(k, 1, box(bs.slice(0, cut)), box(bs.slice(cut)));
+  }
+  // Acentos y puntos: a la línea más cercana en vertical, si está cerca. En vertical se mide con la
+  // línea tal como era (si no, una trama de puntos se encadena hacia abajo); en horizontal, con lo ya
+  // añadido (los puntos suspensivos se encadenan uno tras otro, de izquierda a derecha).
+  const ys = lines.map((l) => ({ y0: l.y0, y1: l.y1 }));
+  for (const s of [...small].sort((a, b) => a.x0 - b.x0)) {
+    const cy = (s.y0 + s.y1) / 2, cx = (s.x0 + s.x1) / 2;
+    let best = -1, bd = Infinity;
+    lines.forEach((l, k) => {
+      if (tallLines.has(l) || cx < l.x0 - med || cx > l.x1 + med) return;
+      const d = cy < ys[k].y0 ? ys[k].y0 - cy : cy > ys[k].y1 ? cy - ys[k].y1 : 0;
+      if (d < bd) { bd = d; best = k; }
+    });
+    if (best >= 0 && bd <= med * 0.8) grow(lines[best], s);
+  }
+  // Las «líneas» mucho más bajas o más altas que las de texto son trazos sueltos del dibujo.
   const lh = lines.map((l) => l.y1 - l.y0 + 1).sort((a, b) => a - b);
   const medLine = lh[lh.length >> 1];
   // Margen alrededor de cada línea, como en los datos con los que se entrenó el modelo.
   return lines
-    .filter((l) => l.y1 - l.y0 + 1 >= medLine * 0.55)
+    .filter((l) => l.y1 - l.y0 + 1 >= medLine * 0.55 && l.y1 - l.y0 + 1 <= medLine * 1.8)
     .sort((a, b) => a.y0 - b.y0)
     .map((l) => {
       const lh = l.y1 - l.y0 + 1;

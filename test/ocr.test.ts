@@ -142,3 +142,24 @@ test('diccionario: acentos, letra sobrante, letra confundida, signo de apertura 
   assert.deepEqual(r.unknown, ['FLIPO'], 'lo que no sabe corregir, se marca');
   assert.deepEqual(c('TETSUO, VAMOS', repeatedWords(['TETSUO', 'TETSUO!'])).unknown, [], 'los nombres que se repiten valen');
 });
+
+test('bocadillo con trama alrededor dentro de la forma: solo cuenta el interior', async () => {
+  const { bubbleInterior } = await import('../src/lib/ocr/region.ts');
+  const w = 300, h = 240, gray = new Uint8Array(w * h);
+  // Trama de puntos en todo el recorte.
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) gray[y * w + x] = x % 4 < 2 && y % 4 < 2 ? 0 : 235;
+  // Bocadillo blanco con contorno negro y dos líneas de «letras».
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const d = ((x - 150) / 110) ** 2 + ((y - 120) / 90) ** 2;
+    if (d <= 1) gray[y * w + x] = d > 0.92 ? 0 : 255;
+  }
+  for (const ly of [95, 135]) for (let k = 0; k < 6; k++) for (let y = ly; y < ly + 20; y++) for (let x = 90 + k * 22; x < 102 + k * 22; x++) gray[y * w + x] = 0;
+  const mask = new Uint8Array(w * h).fill(1);
+  const inner = bubbleInterior(gray, mask, w, h)!;
+  assert.ok(inner, 'hay bocadillo');
+  assert.equal(inner[10 * w + 10], 0, 'la trama de fuera, no');
+  assert.equal(inner[100 * w + 95], 1, 'las letras, sí');
+  assert.equal(inner[120 * w + 150], 1, 'el blanco del bocadillo, sí');
+  const lines = textLines({ width: w, height: h, data: gray.map((v, i) => (inner[i] ? v : 255)) }, inner);
+  assert.equal(lines.length, 2, JSON.stringify(lines.map((l) => [l.y0, l.y1])));
+});

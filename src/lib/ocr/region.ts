@@ -1,7 +1,7 @@
 // Preparación de una región para el OCR, sin dependencias del navegador (se prueba en Node): recorte
 // con lo de fuera de la forma en blanco, máscara, grises y el tensor de cada línea para PP-OCRv5.
 import type { Shape } from 'koma-js';
-import { joinLines, keepLine, letterHeight, lineParts, textLines } from './lines.ts';
+import { joinLines, keepLine, letterHeight, lineParts, otsu, textLines } from './lines.ts';
 import { fixInvertedMarks, usesInvertedMarks } from './orthography.ts';
 import { cleanSpanish, isSpanish } from './spanish.ts';
 
@@ -48,7 +48,91 @@ export function prepareRegion(crop: Rgba, box: { x: number; y: number }, s: Shap
       data[i * 4] = data[i * 4 + 1] = data[i * 4 + 2] = 255;
     }
   }
+  // Si la forma es más grande que el bocadillo, solo su interior: fuera la trama, el contorno y el dibujo.
+  const inner = bubbleInterior(gray, mask, w, h);
+  if (inner) for (let i = 0; i < w * h; i++) {
+    if (!mask[i] || inner[i]) continue;
+    mask[i] = 0; gray[i] = 255;
+    data[i * 4] = data[i * 4 + 1] = data[i * 4 + 2] = 255;
+  }
   return { rgba: { width: w, height: h, data } as Rgba, gray: { width: w, height: h, data: gray }, mask };
+}
+
+/**
+ * Interior del bocadillo: la zona clara más grande dentro de la forma, más lo que encierra (las
+ * letras). Así, aunque la forma dibujada sea más grande que el bocadillo, la trama, el contorno y el
+ * dibujo de alrededor no se mezclan con las líneas. Si no hay una zona clara dominante (texto sobre el
+ * dibujo) o no cambia casi nada, undefined: se usa la forma tal cual.
+ */
+export function bubbleInterior(gray: Uint8Array, mask: Uint8Array, w: number, h: number): Uint8Array | undefined {
+  const area = mask.reduce((n, v) => n + v, 0);
+  if (area < 400) return undefined;
+  const t = Math.min(200, Math.max(60, otsu(gray)));
+  // Zonas claras (4 vecinos) dentro de la forma: la de más blanco macizo (claro con todos sus vecinos
+  // claros). Así gana el interior del bocadillo y no la trama, cuyo blanco entre puntos, aunque ocupe
+  // más, toca siempre algún punto.
+  const bright = (i: number) => mask[i] && gray[i] >= t;
+  const label = new Int32Array(w * h).fill(-1);
+  const q = new Int32Array(w * h);
+  let best = -1, bestSolid = 0, bestN = 0;
+  for (let s = 0, id = 0; s < w * h; s++) {
+    if (!bright(s) || label[s] >= 0) continue;
+    let head = 0, tail = 0, solid = 0;
+    q[tail++] = s; label[s] = id;
+    while (head < tail) {
+      const i = q[head++], x = i % w, y = (i / w) | 0;
+      if (x > 0 && x < w - 1 && y > 0 && y < h - 1 && bright(i - 1) && bright(i + 1) && bright(i - w) && bright(i + w)
+        && bright(i - w - 1) && bright(i - w + 1) && bright(i + w - 1) && bright(i + w + 1)) solid++;
+      for (const j of [x > 0 ? i - 1 : -1, x < w - 1 ? i + 1 : -1, i - w, i + w]) {
+        if (j < 0 || j >= w * h || label[j] >= 0 || !bright(j)) continue;
+        label[j] = id; q[tail++] = j;
+      }
+    }
+    if (solid > bestSolid) { bestSolid = solid; bestN = tail; best = id; }
+    id++;
+  }
+  if (best < 0 || bestN < area * 0.25) return undefined;
+  // Lo que no es esa zona y se alcanza desde fuera (el borde del recorte o fuera de la forma) queda
+  // fuera; lo que encierra (letras, huecos de las letras) queda dentro.
+  const out = new Uint8Array(w * h);
+  let head = 0, tail = 0;
+  const push = (i: number) => { if (!out[i] && label[i] !== best) { out[i] = 1; q[tail++] = i; } };
+  for (let x = 0; x < w; x++) { push(x); push((h - 1) * w + x); }
+  for (let y = 0; y < h; y++) { push(y * w); push(y * w + w - 1); }
+  for (let i = 0; i < w * h; i++) if (!mask[i]) push(i);
+  while (head < tail) {
+    const i = q[head++], x = i % w;
+    for (const j of [x > 0 ? i - 1 : -1, x < w - 1 ? i + 1 : -1, i - w, i + w]) if (j >= 0 && j < w * h) push(j);
+  }
+  // Lo encerrado son las letras (con sus huecos)… y a veces trama o contorno que el blanco de fuera
+  // rodea por un hueco del contorno. Las piezas mucho más altas que una letra se quitan.
+  const piece = new Int32Array(w * h).fill(-1);
+  const pieces: { y0: number; y1: number }[] = [];
+  for (let s = 0; s < w * h; s++) {
+    if (!mask[s] || out[s] || label[s] === best || piece[s] >= 0) continue;
+    const id = pieces.length, p = { y0: h, y1: 0 };
+    head = 0; tail = 0; q[tail++] = s; piece[s] = id;
+    while (head < tail) {
+      const i = q[head++], x = i % w, y = (i / w) | 0;
+      if (y < p.y0) p.y0 = y;
+      if (y > p.y1) p.y1 = y;
+      for (const j of [x > 0 ? i - 1 : -1, x < w - 1 ? i + 1 : -1, i - w, i + w]) {
+        if (j < 0 || j >= w * h || piece[j] >= 0 || !mask[j] || out[j] || label[j] === best) continue;
+        piece[j] = id; q[tail++] = j;
+      }
+    }
+    pieces.push(p);
+  }
+  const heights = pieces.map((p) => p.y1 - p.y0 + 1).filter((v) => v >= 4).sort((a, b) => a - b);
+  const tall = heights.length >= 3 ? heights[heights.length >> 1] * 2.5 : Infinity;
+  const inner = new Uint8Array(w * h);
+  let n = 0;
+  for (let i = 0; i < w * h; i++) {
+    if (!mask[i] || out[i]) continue;
+    if (piece[i] >= 0 && pieces[piece[i]].y1 - pieces[piece[i]].y0 + 1 > tall) continue;
+    inner[i] = 1; n++;
+  }
+  return n < area * 0.97 ? inner : undefined;
 }
 
 /** Tensor de una línea para PP-OCRv5: alto 48, ancho proporcional, BGR normalizado a [-1, 1]. */
@@ -149,5 +233,9 @@ export async function readRegion(page: Rgba, shape: Shape, read: LineReader, lan
     if (fixed.changed) { text = fixed.text; confidence = Math.min(confidence, 0.79); }
   }
   text = normalizeCase(text, lang);
+  // Sin texto de verdad (dibujo marcado como bocadillo por error): sin ninguna palabra de dos letras,
+  // signos sueltos o algo corto leído con poca seguridad.
+  const alnum = (text.match(/[\p{L}\p{N}]/gu) ?? []).length;
+  if (!/\p{L}{2,}/u.test(text) || alnum < 2 || (alnum < 4 && confidence < 0.75) || (alnum < 8 && confidence < 0.5)) return { text: '', confidence: 0 };
   return { text, confidence };
 }
