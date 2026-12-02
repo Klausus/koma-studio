@@ -609,14 +609,19 @@ export class EditorState {
   /** Escribe el texto de una región en la traducción activa (se junta en un paso mientras se escribe). */
   setText(id: string, value: string, tr = this.active) {
     if (!tr) return;
-    if (this.review[id]) delete this.review[id];
+    // «Revisar» es del OCR: se quita al corregir la transcripción, no al traducir.
+    if (this.review[id] && this.refs.find((r) => r.id === tr)?.lettering === 'image') delete this.review[id];
     const f = this.ensureFile(tr);
     if (!f) return;
+    const page = this.pageOfText(id);
     this.change('escribir texto', () => {
       const file = this.files[tr];
       if (value) file.texts[id] = value; else delete file.texts[id];
-    }, this.current, `text:${tr}:${id}`);
+    }, page < 0 ? this.current : page, `text:${tr}:${id}`);
   }
+
+  /** Página en la que está una región de texto (-1 si no está). */
+  pageOfText(id: string) { return this.doc.pages.findIndex((p) => p.texts?.some((t) => t.id === id)); }
 
   /**
    * Textos leídos por el OCR en la transcripción `tr`, de varias páginas: un solo paso del historial.

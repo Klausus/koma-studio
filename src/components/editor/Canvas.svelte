@@ -6,7 +6,8 @@
   import PageImage from '../ui/PageImage.svelte';
   import TextPaint from '../ui/TextPaint.svelte';
 
-  let { ed, file }: { ed: EditorState; file?: InputFile } = $props();
+  /** `frame`: zona (normalizada) que encuadrar, por ejemplo la viñeta del bocadillo que se traduce. */
+  let { ed, file, frame }: { ed: EditorState; file?: InputFile; frame?: { x0: number; y0: number; x1: number; y1: number } } = $props();
 
   // --- Encaje, zoom y desplazamiento ----------------------------------------------------------
   let cw = $state(0), ch = $state(0);
@@ -20,6 +21,25 @@
   const left = $derived((cw - sw) / 2 + ox), top = $derived((ch - sh) / 2 + oy);
 
   $effect(() => { void ed.current; untrack(() => { fitPage(); poly = []; }); });
+  // Después de encajar la página (mismo orden de efectos): encuadra la zona pedida.
+  $effect(() => {
+    const f = frame;
+    if (!f || !cw || !ch) return;
+    void pw; void ph;
+    untrack(() => frameBox(f));
+  });
+
+  /** Encuadra una zona (con margen), sin acercar más de 4 veces ni alejar más de la página entera. */
+  export function frameBox(b: { x0: number; y0: number; x1: number; y1: number }) {
+    const m = 0.04;
+    const bw = Math.max(0.02, b.x1 - b.x0 + 2 * m), bh = Math.max(0.02, b.y1 - b.y0 + 2 * m * (pw / ph));
+    const z = Math.min(4, Math.max(Math.min(1, (ch - 24) / (ph * fit)), Math.min((cw - 24) / (bw * pw * fit), (ch - 24) / (bh * ph * fit))));
+    zoom = z;
+    const nsw = pw * fit * z, nsh = ph * fit * z;
+    const cx = (b.x0 + b.x1) / 2, cy = (b.y0 + b.y1) / 2;
+    ox = cw / 2 - cx * nsw - (cw - nsw) / 2;
+    oy = ch / 2 - cy * nsh - (ch - nsh) / 2;
+  }
 
   // Mapa de profundidad sobre la página (casilla «Ver el mapa»).
   let depthUrl = $state<string>();

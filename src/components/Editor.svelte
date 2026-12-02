@@ -27,6 +27,7 @@
   import RecutDialog from './editor/RecutDialog.svelte';
   import ContentsList from './editor/ContentsList.svelte';
   import FichaDialog from './editor/FichaDialog.svelte';
+  import TranslateView from './editor/TranslateView.svelte';
   import { madeFile, madeImages, nameTramos, outputType, renamedFile, renderTramos, type RecutFormat } from '../lib/recut.ts';
   import type { Session } from '../lib/session.svelte.ts';
   import { ValidationContext, type Issue } from '../lib/validate.ts';
@@ -438,8 +439,8 @@
   }
 
   // --- Tira vertical: ver la tira completa y volver a cortarla --------------------------------
-  let view = $state<'page' | 'strip'>('page');
-  $effect(() => { if (!scrolled) view = 'page'; });
+  let view = $state<'page' | 'strip' | 'translate'>('page');
+  $effect(() => { if (!scrolled && view === 'strip') view = 'page'; });
   let recut = $state.raw<RecutPlan>();
 
   function askRecut(cuts: StripCut[]) {
@@ -504,8 +505,8 @@
     else if (mod && key === 'z') e.shiftKey ? ed.redo() : ed.undo();
     else if (mod && key === 'y') ed.redo();
     else if (mod) handled = false;
-    // En la tira completa no se edita la página: solo lo general.
-    else if (view === 'strip') {
+    // En la tira completa y al traducir no se edita la página: solo lo general.
+    else if (view !== 'page') {
       if (key === 'l') read();
       else if (key === '?') help = true;
       else if (key === 'PageDown') ed.goTo(ed.current + 1);
@@ -569,7 +570,7 @@
 
 <svelte:window {onkeydown} />
 
-<div class="editor">
+<div class="editor" class:wide={view === 'translate'}>
   <header class="bar">
     <button class="btn ghost small" onclick={close}>← Inicio</button>
     <div class="title">
@@ -607,13 +608,14 @@
   </nav>
 
   <main class="stage">
-    <div class="tools">
-      {#if scrolled}
-        <div class="views card" role="tablist" aria-label="Vista">
-          <button role="tab" aria-selected={view === 'page'} onclick={() => (view = 'page')} title="Editar las viñetas y los textos del tramo">Tramo</button>
+    <div class="tools" class:left={view === 'translate'}>
+      <div class="views card" role="tablist" aria-label="Vista">
+        <button role="tab" aria-selected={view === 'page'} onclick={() => (view = 'page')} title="Editar las viñetas y los textos">Editar</button>
+        {#if scrolled}
           <button role="tab" aria-selected={view === 'strip'} onclick={() => (view = 'strip')} title="Ver la tira entera y cortar los tramos entre viñetas">Tira completa</button>
-        </div>
-      {/if}
+        {/if}
+        <button role="tab" aria-selected={view === 'translate'} onclick={() => (view = 'translate')} title="Traducir: el original y la traducción en dos columnas, texto a texto">Traducir</button>
+      </div>
       {#if view === 'page'}
         <Toolbar {ed} busy={!!job} ondetect={() => (ed.layer === 'panels' ? detectHere : detectTextsHere)()} onzoom={(f) => canvas?.zoomBy(f)} onfit={() => canvas?.fitPage()} onhelp={() => (help = true)} />
       {/if}
@@ -621,6 +623,8 @@
     <div class="canvas">
       {#if view === 'strip'}
         <StripView {ed} {fileOf} busy={!!job} ondetect={detectWholeStrip} onapply={askRecut} onopen={openPage} />
+      {:else if view === 'translate'}
+        <TranslateView {ed} {fileOf} {scrolled} busy={!!job} onlangs={() => openLangs()} onocr={(scope, id) => readTexts(scope, id)} />
       {:else}
         <Canvas bind:this={canvas} {ed} file={fileOf(ed.current)} />
       {/if}
@@ -720,6 +724,9 @@
 
 <style>
   .editor { display: grid; grid-template-columns: 132px 1fr 300px; grid-template-rows: auto 1fr; height: 100vh; }
+  /* Al traducir, la lista de textos ocupa el sitio del panel lateral. */
+  .editor.wide { grid-template-columns: 132px 1fr; }
+  .editor.wide .side { display: none; }
   .bar { grid-column: 1 / -1; display: flex; align-items: center; gap: 12px; padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--surface); }
   .title { display: flex; gap: 6px; align-items: baseline; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .spacer { flex: 1; }
@@ -747,6 +754,7 @@
   .stage { position: relative; min-height: 0; min-width: 0; display: grid; grid-template-rows: auto 1fr; background: var(--surface-2); }
   .tools { display: flex; justify-content: center; align-items: center; gap: 10px; padding: 12px 12px 0; }
   .tools:has(.views):not(:has(.toolbar)) { padding-bottom: 0; }
+  .tools.left { justify-content: flex-start; }
   .views { display: flex; gap: 2px; padding: 4px; border-radius: 12px; }
   .views button { padding: 8px 12px; border: 0; border-radius: 9px; background: none; color: var(--ink-2); font: inherit; font-size: 14px; font-weight: 700; cursor: pointer; white-space: nowrap; }
   .views button[aria-selected="true"] { background: var(--ink); color: var(--bg); }
