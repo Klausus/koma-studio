@@ -43,7 +43,7 @@
 </div>
 
 <style>
-  .toolbar { display: flex; align-items: center; gap: 4px; padding: 6px; border-radius: 14px; }
+  .toolbar { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 4px; padding: 6px; border-radius: 14px; max-width: 100%; }
   .tool { position: relative; width: 38px; height: 38px; display: grid; place-items: center; border: 0; border-radius: 10px; background: none; color: var(--ink); font: inherit; font-size: 18px; font-weight: 600; cursor: pointer; transition: background var(--t); }
   .tool:hover:not(:disabled) { background: var(--surface-2); }
   .tool[aria-pressed="true"] { background: var(--ink); color: var(--bg); }

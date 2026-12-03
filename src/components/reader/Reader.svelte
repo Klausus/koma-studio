@@ -4,6 +4,7 @@
   import { selectTranslation, type InputFile, type Manifest, type TranslationFile } from 'koma-js';
   import { translationName } from '../../lib/labels.ts';
   import TextPaint from '../ui/TextPaint.svelte';
+  import { FONTS, lettering, setLettering } from '../../lib/lettering.svelte.ts';
   import { buildStops, camera, isStrip, sceneOf, type ReadMode } from '../../lib/reading.ts';
   import { imageUrl } from '../../lib/images.ts';
   import PageImage from '../ui/PageImage.svelte';
@@ -235,6 +236,12 @@
           <option value={r.id}>{r.lettering === 'image' ? `Original (${translationName(r)})` : translationName(r)}</option>
         {/each}
       </select>
+      {#if painted}
+        <select class="tr small-sel" aria-label="Tipografía de la traducción" value={lettering.font} onchange={(e) => setLettering({ font: e.currentTarget.value })} title="Tipografía con la que se pinta la traducción">
+          {#each FONTS as f (f.id)}<option value={f.id} title={f.note}>Letra: {f.label}</option>{/each}
+        </select>
+        <label class="check" title="Rotular la traducción en mayúsculas, como en los cómics"><input type="checkbox" checked={lettering.upper} onchange={(e) => setLettering({ upper: e.currentTarget.checked })} /> Mayúsculas</label>
+      {/if}
     {/if}
     <div class="grow"></div>
     {#if hasDepth}

@@ -606,9 +606,20 @@ export class EditorState {
   /** Lo que dice una región en una traducción. */
   textOf(id: string, tr = this.active) { return tr ? this.files[tr]?.texts[id] ?? '' : ''; }
 
-  /** Escribe el texto de una región en la traducción activa (se junta en un paso mientras se escribe). */
-  setText(id: string, value: string, tr = this.active) {
+  /**
+   * Textos que vienen de una sugerencia automática y aún no se han tocado («traducción:región» →
+   * motor): se marcan para revisarlos. No se guarda en el cómic.
+   */
+  machine = $state<Record<string, string>>({});
+  machineOf(id: string, tr = this.active) { return tr ? this.machine[`${tr}:${id}`] : undefined; }
+
+  /**
+   * Escribe el texto de una región en la traducción activa (se junta en un paso mientras se escribe).
+   * `machine`: el motor, si es una sugerencia automática aceptada tal cual.
+   */
+  setText(id: string, value: string, tr = this.active, machine?: string) {
     if (!tr) return;
+    if (machine) this.machine[`${tr}:${id}`] = machine; else delete this.machine[`${tr}:${id}`];
     // «Revisar» es del OCR: se quita al corregir la transcripción, no al traducir.
     if (this.review[id] && this.refs.find((r) => r.id === tr)?.lettering === 'image') delete this.review[id];
     const f = this.ensureFile(tr);
@@ -618,6 +629,18 @@ export class EditorState {
       const file = this.files[tr];
       if (value) file.texts[id] = value; else delete file.texts[id];
     }, page < 0 ? this.current : page, `text:${tr}:${id}`);
+  }
+
+  /** Escribe de una vez las traducciones de muchas regiones (sugerencias automáticas): un solo paso. */
+  applyTranslations(texts: Record<string, string>, tr: string, machine: string, label = 'sugerir traducciones') {
+    const entries = Object.entries(texts).filter(([, t]) => t);
+    if (!entries.length || !this.ensureFile(tr)) return 0;
+    const pages = new Set(entries.map(([id]) => this.pageOfText(id)).filter((p) => p >= 0));
+    for (const p of pages) this.begin(label, p);
+    const f = this.files[tr];
+    for (const [id, t] of entries) { f.texts[id] = t; this.machine[`${tr}:${id}`] = machine; }
+    this.commit();
+    return entries.length;
   }
 
   /** Página en la que está una región de texto (-1 si no está). */

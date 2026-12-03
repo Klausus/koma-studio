@@ -9,6 +9,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DEPTH_MODELS, MODELS, RUNTIME, RUNTIME_GPU } from '../src/lib/ocr/packs.ts';
 import { DICTS } from '../src/lib/ocr/dictionaries.ts';
+import { BERGAMOT_RUNTIME } from '../src/lib/mt/bergamot-packs.ts';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const pub = (p: string) => join(root, 'public', p);
@@ -79,5 +80,10 @@ for (const d of DICTS) {
     if (sha256(bytes) !== hash) throw new Error(`${d.id}: la huella de ${f.path} no coincide`);
     writeFileSync(dest, bytes);
   }
+}
+// Motor de traducción en el equipo (Bergamot, de Mozilla; MPL-2.0): el worker del paquete npm, tal cual.
+for (const f of BERGAMOT_RUNTIME.files) {
+  mkdirSync(dirname(pub(f.path)), { recursive: true });
+  copyFileSync(join(root, 'node_modules/@browsermt/bergamot-translator/worker', f.path.split('/').pop()!), pub(f.path));
 }
 console.log('OCR: motor, modelos y diccionarios listos en public/ocr/');

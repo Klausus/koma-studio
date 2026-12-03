@@ -17,6 +17,13 @@
     "ocr:assets": "node scripts/ocr-assets.ts"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.16.0",
+    "@browsermt/bergamot-translator": "0.4.9",
+    "@fontsource/bangers": "5.3.0",
+    "@fontsource/comic-neue": "5.3.0",
+    "@fontsource/kalam": "5.3.0",
+    "@fontsource/patrick-hand": "5.3.0",
+    "@fontsource/shantell-sans": "5.3.0",
     "ajv": "^8.20.0",
     "ajv-formats": "^3.0.1",
     "image-size": "^2.3.0",

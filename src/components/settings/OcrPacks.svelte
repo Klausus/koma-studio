@@ -3,18 +3,21 @@
   import { DEPTH, DEPTH_F16, DEPTH_F32, MODELS, RUNTIME, RUNTIME_GPU, packSize, type OcrPack } from '../../lib/ocr/packs.ts';
   import { installPacks, ocr, removePack } from '../../lib/ocr/install.svelte.ts';
   import { mb } from '../../lib/ocr/format.ts';
+  import { BERGAMOT_RUNTIME, MT_PACKS } from '../../lib/mt/bergamot-packs.ts';
 
   let { highlight = [], items = [RUNTIME, ...MODELS], soon = true }: { highlight?: string[]; items?: OcrPack[]; soon?: boolean } = $props();
 
   async function install(p: OcrPack) {
     // Un modelo necesita su motor (el de la GPU o el de la CPU): se instalan juntos.
-    const engine = p === DEPTH_F16 || p === DEPTH_F32 ? RUNTIME_GPU : p === RUNTIME || p === RUNTIME_GPU || p.id.startsWith('dict-') ? undefined : RUNTIME;
+    const engine = p === DEPTH_F16 || p === DEPTH_F32 ? RUNTIME_GPU : p.id.startsWith('mt-') ? BERGAMOT_RUNTIME
+      : p === RUNTIME || p === RUNTIME_GPU || p === BERGAMOT_RUNTIME || p.id.startsWith('dict-') ? undefined : RUNTIME;
     const list = engine && !ocr.installed[engine.id] ? [engine, p] : [p];
     await installPacks(list).catch(() => {});
   }
   async function remove(p: OcrPack) {
     if (p.id === RUNTIME.id && [...MODELS, DEPTH].some((m) => ocr.installed[m.id]) && !confirm('Sin el motor, los modelos instalados (idiomas y profundidad en la CPU) no funcionan. ¿Quitarlo?')) return;
     if (p.id === RUNTIME_GPU.id && [DEPTH_F16, DEPTH_F32].some((m) => ocr.installed[m.id]) && !confirm('Sin el motor de la GPU, la profundidad en la GPU no funciona. ¿Quitarlo?')) return;
+    if (p.id === BERGAMOT_RUNTIME.id && MT_PACKS.some((m) => ocr.installed[m.id]) && !confirm('Sin el motor, los idiomas de traducción instalados no funcionan. ¿Quitarlo?')) return;
     await removePack(p);
   }
 </script>

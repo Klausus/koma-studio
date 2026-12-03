@@ -25,7 +25,8 @@ function serviceWorker(): Plugin {
       const hash = createHash('sha256').update(template);
       for (const f of built) hash.update(f.name).update(typeof f.data === 'string' ? f.data : Buffer.from(f.data));
       for (const n of pub) hash.update(n).update(readFileSync(here(`./public/${n}`)));
-      const assets = ['./', ...built.map((f) => f.name).filter((n) => n !== 'index.html'), ...pub].map((n) => (n === './' ? n : `./${n}`));
+      // Las tipografías en .woff solo son para navegadores sin .woff2: no se guardan al instalar.
+      const assets = ['./', ...built.map((f) => f.name).filter((n) => n !== 'index.html' && !n.endsWith('.woff')), ...pub].map((n) => (n === './' ? n : `./${n}`));
       const source = template
         .replace("'__VERSION__'", JSON.stringify(hash.digest('hex').slice(0, 12)))
         .replace('__ASSETS__', JSON.stringify(assets));

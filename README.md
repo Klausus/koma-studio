@@ -2,7 +2,7 @@
 
 Editor de [Koma](https://github.com/Klausus/koma): prepara cómics, mangas y webtoons para leerlos viñeta a viñeta y en tu idioma.
 
-**Todo ocurre en tu equipo.** Los cómics se leen con la API de ficheros del navegador, por partes, y nunca se suben a ningún sitio. Se distribuirá como aplicación instalable (PWA) o de escritorio (Tauri).
+**Todo ocurre en tu equipo.** Los cómics se leen con la API de ficheros del navegador, por partes, y nunca se suben a ningún sitio. La única excepción la eliges tú: si activas una traducción automática en la nube (Claude, DeepL, Google o un servicio compatible con OpenAI), le llegan los textos que se traducen, nunca las imágenes. Se distribuirá como aplicación instalable (PWA) o de escritorio (Tauri).
 
 ## Estado
 
@@ -32,7 +32,14 @@ Primera versión en desarrollo (Fase 3 de la [hoja de ruta](https://github.com/K
 - **Índice:** en la pestaña Índice del editor, cada capítulo, episodio o portada con su tipo, número y título, y las páginas que abarca. Se empiezan y se mueven desde la página que se está viendo («Empieza aquí»); al quitar uno, el anterior se alarga. Si se está escribiendo una traducción, también se traduce el título.
 - **Ficha:** tipo de obra y sentido de lectura, la obra (serie, tomo o capítulo, número, título), créditos, géneros, etiquetas y sinopsis, editables desde el editor. Los textos que haya en otros idiomas se conservan.
 - **Traducir:** vista con todos los textos del cómic en orden de lectura, el original y la traducción en dos columnas, y la página encuadrada en la viñeta del texto que se traduce (con la traducción rotulada encima, si se quiere). Intro pasa al siguiente texto, también de una página a otra; Mayús+Intro hace un salto de línea, y Alt+↑/↓ va al anterior o al siguiente. Además, el progreso, «solo los que faltan», copiar el original (nombres, onomatopeyas) y corregir la transcripción o leerla con OCR desde la misma fila.
+- **Traducción automática (sugerencias):** en la vista Traducir, una sugerencia bajo cada texto, que se acepta con Ctrl+Intro (y pasa al siguiente), o «Sugerir todo», que rellena los que faltan y los marca «Automática · revisar» hasta que se tocan. Nada se escribe solo. Motores, a elegir en Ajustes:
+  - **En tu equipo:** **Firefox Translations** (Bergamot, de Mozilla: en cualquier navegador y sin conexión; se instala el motor, 5 MB, y cada idioma, 25–38 MB por sentido, y entre dos idiomas que no son el inglés pasa por él), el **traductor de Chrome** (Translator API; solo Chrome y Edge de escritorio) y la **IA local** (Ollama, LM Studio o llama.cpp). Los dos primeros traducen frase a frase; como el rotulado en mayúsculas los confunde, el texto se les pasa en minúsculas y la traducción vuelve en mayúsculas.
+  - **En la nube:** **Claude**, **OpenAI** y **Gemini**, con clave de API o, en la aplicación de escritorio, con la sesión de su CLI (`ant`, la de OpenAI y la de Antigravity); **DeepL** y **Google Translate**, con clave. DeepL no admite llamadas desde el navegador: en la web necesita un proxy.
+
+  Los modelos de lenguaje (IA local, Claude, OpenAI y Gemini) reciben la página entera, el título y tipo de obra y lo ya traducido antes (lo revisado, no lo automático sin tocar), para mantener el tono, los nombres y las frases partidas entre bocadillos. DeepL recibe la página como contexto. Los modelos de OpenAI, Gemini y la IA local se eligen de la lista que da cada servicio. Las claves se guardan solo en el navegador, nunca en el cómic.
+- **Ajustes por categorías:** reconocimiento de texto, traducción automática, profundidad y aplicación, cada una con un resumen de cómo está.
 - **Vista de lectura:** recorre el cómic viñeta a viñeta o página a página, también en webtoon, con la traducción que se elija pintada encima y, si hay mapas de profundidad, con paralaje.
+  - La traducción se rotula dentro de cada bocadillo con el mayor tamaño con el que todas sus líneas caben en su forma (elipse, polígono o rectángulo), con un 10 % de margen por si la forma no se ajusta del todo; los textos largos se hacen más pequeños y se reparten en líneas más estrechas. Tipografías a elegir, incluidas en la aplicación: Comic Neue, Shantell Sans, Patrick Hand, Kalam, Bangers (siempre en gritos y onomatopeyas) o la del sistema, en mayúsculas o no. La vista previa del editor usa la misma.
 - **Profundidad (paralaje):** calcula un mapa de profundidad por página (extensión `depth` de Koma), viñeta a viñeta. Al leer, el dibujo se mueve un poco con el ratón, el dedo, el giroscopio o en automático, y los bordes, las calles y los textos quedan quietos. Avisa si las viñetas o los textos cambian después de calcularlo.
 - **Guardar:** el CBZ completo (koma.json, traducciones, ComicInfo.xml coherente, imágenes sin recomprimir salvo los tramos que se hayan vuelto a cortar y `koma.pack` con los mapas de profundidad) o solo los datos junto al CBZ original: el manifiesto externo `.koma.json`, las traducciones nuevas o cambiadas como paquetes `.koma.<id>.json` y los mapas en `.koma.pack`. Para abrirlos, se eligen junto con el CBZ.
   - Se valida en vivo con el validador de referencia.
@@ -102,5 +109,7 @@ Svelte 5, Vite y TypeScript. Sin dependencias de interfaz ni fuentes descargadas
 ## Licencia
 
 MIT o Apache-2.0, a tu elección.
+
+Para la traducción en el equipo se distribuye el motor de Bergamot (`@browsermt/bergamot-translator`, MPL-2.0, sin modificar), y se descargan los modelos de Firefox Translations de Mozilla (MPL-2.0); el SDK de Anthropic (MIT) se usa para Claude. Las tipografías del rotulado (Comic Neue, Shantell Sans, Patrick Hand, Kalam y Bangers) son OFL-1.1, vía fontsource.
 
 Para el OCR se distribuyen los modelos PP-OCRv5 de PaddlePaddle (Apache-2.0), ONNX Runtime Web (MIT), nspell (MIT), los diccionarios de español de LibreOffice (RLA-ES: MPL 1.1, LGPL 3 o GPL 3) y la lista de frecuencias de FrequencyWords (CC BY-SA 4.0); para la profundidad, Depth Anything V2 Small (Apache-2.0).

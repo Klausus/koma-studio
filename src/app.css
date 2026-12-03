@@ -136,3 +136,9 @@ p { margin: 0; }
 
 @keyframes fade-up { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 .appear { animation: fade-up 260ms var(--ease) both; }
+
+/* Rotulado de las traducciones (TextPaint): global, porque el ajuste mide el texto fuera del componente. */
+.lt { text-align: center; line-height: 1.1; white-space: pre-wrap; overflow-wrap: normal; hyphens: auto; }
+.lt.thought, .lt.whisper { font-style: italic; }
+.lt.sfx, .lt.shout { letter-spacing: 0.02em; line-height: 1.02; }
+.lt.sfx { font-style: italic; }

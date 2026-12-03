@@ -36,7 +36,7 @@
 
   let { opened, manifest, extra, session, onclose, onsettings }: {
     opened: Opened; manifest: Manifest; extra: { name: string; data: unknown }[]; session: Session;
-    onclose: () => void; onsettings: () => void;
+    onclose: () => void; onsettings: (section?: string) => void;
   } = $props();
 
   // El editor trabaja sobre su propia copia.
@@ -590,7 +590,7 @@
       {:else if session.saved}Sin cambios
       {/if}
     </span>
-    <button class="btn small ghost" onclick={onsettings} title="Ajustes: OCR e instalación" aria-label="Ajustes">⚙</button>
+    <button class="btn small ghost" onclick={() => onsettings()} title="Ajustes: OCR, traducción automática y profundidad" aria-label="Ajustes">⚙</button>
     <button class="btn small" onclick={() => (fichaOpen = true)} title="Título, número, tipo de obra, créditos y sinopsis">Ficha</button>
     <button class="btn small" onclick={read} title="Vista de lectura: comprobar el orden viñeta a viñeta (L)">▶ Leer</button>
     <button class="btn small primary" onclick={quickSave} disabled={!!saving} title="Guardar (Ctrl+S)">Guardar</button>
@@ -624,7 +624,7 @@
       {#if view === 'strip'}
         <StripView {ed} {fileOf} busy={!!job} ondetect={detectWholeStrip} onapply={askRecut} onopen={openPage} />
       {:else if view === 'translate'}
-        <TranslateView {ed} {fileOf} {scrolled} busy={!!job} onlangs={() => openLangs()} onocr={(scope, id) => readTexts(scope, id)} />
+        <TranslateView {ed} {fileOf} {scrolled} busy={!!job} onlangs={() => openLangs()} onocr={(scope, id) => readTexts(scope, id)} onsettings={() => onsettings('mt')} />
       {:else}
         <Canvas bind:this={canvas} {ed} file={fileOf(ed.current)} />
       {/if}
@@ -723,9 +723,9 @@
 {/if}
 
 <style>
-  .editor { display: grid; grid-template-columns: 132px 1fr 300px; grid-template-rows: auto 1fr; height: 100vh; }
+  .editor { display: grid; grid-template-columns: 132px minmax(0, 1fr) 340px; grid-template-rows: auto 1fr; height: 100vh; }
   /* Al traducir, la lista de textos ocupa el sitio del panel lateral. */
-  .editor.wide { grid-template-columns: 132px 1fr; }
+  .editor.wide { grid-template-columns: 132px minmax(0, 1fr); }
   .editor.wide .side { display: none; }
   .bar { grid-column: 1 / -1; display: flex; align-items: center; gap: 12px; padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--surface); }
   .title { display: flex; gap: 6px; align-items: baseline; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -751,8 +751,8 @@
   .thumb .n, .thumb .pc { position: absolute; bottom: 4px; padding: 0 6px; border-radius: 999px; background: rgb(0 0 0 / 0.6); color: #fff; font-size: 11px; font-weight: 700; }
   .thumb .n { right: 4px; }
   .thumb .pc { left: 4px; background: var(--accent); }
-  .stage { position: relative; min-height: 0; min-width: 0; display: grid; grid-template-rows: auto 1fr; background: var(--surface-2); }
-  .tools { display: flex; justify-content: center; align-items: center; gap: 10px; padding: 12px 12px 0; }
+  .stage { position: relative; min-height: 0; min-width: 0; overflow: hidden; display: grid; grid-template-rows: auto 1fr; background: var(--surface-2); }
+  .tools { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 8px 10px; padding: 12px 12px 0; min-width: 0; }
   .tools:has(.views):not(:has(.toolbar)) { padding-bottom: 0; }
   .tools.left { justify-content: flex-start; }
   .views { display: flex; gap: 2px; padding: 4px; border-radius: 12px; }
@@ -767,7 +767,9 @@
   @keyframes spin { to { transform: rotate(360deg); } }
   .toast { position: absolute; bottom: 56px; left: 50%; transform: translateX(-50%); z-index: 3; display: flex; align-items: center; gap: 14px; padding: 10px 12px 10px 18px; border-radius: 12px; background: var(--ink); color: var(--bg); font-size: 14px; box-shadow: var(--shadow-lg); white-space: nowrap; }
   .toast button { border: 0; background: none; color: inherit; font: inherit; font-weight: 700; text-decoration: underline; cursor: pointer; padding: 4px 6px; }
-  .side { padding: 16px; border-left: 1px solid var(--line); background: var(--surface); overflow-y: auto; display: grid; gap: 18px; align-content: start; }
+  /* Sin scroll horizontal: el contenido se adapta al ancho del panel. */
+  .side { padding: 16px; border-left: 1px solid var(--line); background: var(--surface); overflow-y: auto; overflow-x: hidden; scrollbar-gutter: stable; display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; align-content: start; }
+  .side > :global(*) { min-width: 0; }
   .ficha summary { cursor: pointer; font-weight: 700; }
   .ficha dl { margin-top: 10px; }
   dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; font-size: 14px; }

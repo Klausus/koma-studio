@@ -165,8 +165,8 @@
 </section>
 
 <style>
-  .list { display: grid; gap: 10px; align-content: start; }
-  header { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  .list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; align-content: start; }
+  header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
   header .tools { display: flex; gap: 2px; }
   header .btn { white-space: nowrap; padding: 0 8px; }
   .lang-label { margin-bottom: -6px; }
@@ -179,8 +179,9 @@
   .sel { padding: 12px; display: grid; gap: 10px; box-shadow: none; border-color: var(--info); }
   .sel-head { display: flex; align-items: center; gap: 8px; }
   .sel-head .n { cursor: default; }
-  .grid { display: grid; grid-template-columns: auto 1fr; gap: 8px 10px; align-items: center; }
-  .bgs { display: flex; gap: 4px; align-items: center; }
+  .grid { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px 10px; align-items: center; }
+  .grid select { min-width: 0; width: 100%; }
+  .bgs { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
   .bgs .chip { padding: 0 10px; white-space: nowrap; }
   input[type="color"] { width: 34px; height: 28px; padding: 0 2px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); cursor: pointer; }
   ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }

@@ -29,6 +29,8 @@
   let openingName = $state('');
   let dragging = $state(false);
   let settingsOpen = $state(false);
+  /** Sección de los Ajustes a la que ir al abrirlos (p. ej. la traducción automática). */
+  let settingsSection = $state<string>();
   refreshOcr();
 
   async function open(files: File[], folders: { name: string; entries: { path: string; file: File }[] }[]) {
@@ -129,11 +131,11 @@
 {:else if screen === 'wizard' && opened && draft}
   <Wizard {opened} {draft} onfinish={finishWizard} oncancel={() => { screen = 'home'; }} />
 {:else if screen === 'editor' && opened && manifest && draft && session}
-  <Editor {opened} {manifest} {session} {extra} onsettings={() => (settingsOpen = true)} onclose={() => { screen = 'home'; }} />
+  <Editor {opened} {manifest} {session} {extra} onsettings={(section) => { settingsSection = section; settingsOpen = true; }} onclose={() => { screen = 'home'; }} />
 {/if}
 
 {#if settingsOpen}
-  <SettingsDialog onclose={() => (settingsOpen = false)} />
+  <SettingsDialog section={settingsSection} onclose={() => { settingsOpen = false; settingsSection = undefined; }} />
 {/if}
 
 {#if pwa.update}

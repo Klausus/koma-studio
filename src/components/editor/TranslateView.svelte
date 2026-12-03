@@ -9,10 +9,17 @@
   import { bbox } from '../../lib/geometry.ts';
   import { kindName, langName, translationName } from '../../lib/labels.ts';
   import Canvas from './Canvas.svelte';
+  import { Suggester } from '../../lib/mt/suggest.svelte.ts';
+  import { ENGINE_INFO } from '../../lib/mt/engines.ts';
+  import { mtSettings, saveMtSettings } from '../../lib/mt/settings.svelte.ts';
+  import type { EngineId, MtItem } from '../../lib/mt/types.ts';
+  import { installPacks, ocr } from '../../lib/ocr/install.svelte.ts';
+  import { packSize } from '../../lib/ocr/packs.ts';
+  import { mb } from '../../lib/ocr/format.ts';
 
-  let { ed, fileOf, busy, scrolled, onlangs, onocr }: {
+  let { ed, fileOf, busy, scrolled, onlangs, onocr, onsettings }: {
     ed: EditorState; fileOf: (i: number) => InputFile | undefined; busy: boolean; scrolled: boolean;
-    onlangs: () => void; onocr: (scope: 'region', id: string) => void;
+    onlangs: () => void; onocr: (scope: 'region', id: string) => void; onsettings: () => void;
   } = $props();
 
   // Se traduce en la capa de textos.
@@ -84,7 +91,8 @@
   }
   function onkey(e: KeyboardEvent, i: number) {
     if (e.isComposing) return; // Intro de un método de entrada (japonés, chino…): no es pasar al siguiente.
-    if (e.key === 'Enter' && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey) { e.preventDefault(); go(i + 1); }
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); accept(visible[i]); go(i + 1); }
+    else if (e.key === 'Enter' && !e.shiftKey && !e.altKey) { e.preventDefault(); go(i + 1); }
     else if (e.altKey && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) { e.preventDefault(); go(i + (e.key === 'ArrowDown' ? 1 : -1)); }
     else if (e.key === 'Escape') { (e.target as HTMLElement).blur(); }
   }
@@ -103,6 +111,87 @@
     if (!id || !list) return;
     untrack(() => list!.querySelector(`[data-row="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'nearest' }));
   });
+
+  // --- Sugerencias de traducción automática -----------------------------------------------------
+  const sug = new Suggester();
+  const mtOn = $derived(mtSettings.enabled && !!source && !!target && source.id !== target.id);
+  $effect(() => { void mtSettings.engine; void mtSettings.claude.model; void mtSettings.openai.model; if (source && target) sug.configure(source.lang, target.lang); });
+  $effect(() => () => sug.stop());
+  const srcOf = (r: Row) => (source ? ed.textOf(r.t.id, source.id) : '');
+  const panelNo = (r: Row) => { const k = ed.doc.pages[r.page].panels?.findIndex((v) => v.id === r.t.panel) ?? -1; return k >= 0 ? k + 1 : undefined; };
+  const item = (r: Row): MtItem => ({ id: r.t.id, text: srcOf(r), kind: r.t.kind, page: r.page, panel: panelNo(r) });
+  /** De qué va: ayuda a un LLM a acertar con el tono (título, tipo de obra). */
+  const about = $derived.by(() => {
+    const md = ed.doc.metadata ?? {};
+    const name = first(md.series?.title) ?? first(md.title);
+    return [name ? `«${name}»` : '', md.categories?.join(', ') ?? ''].filter(Boolean).join(' · ') || undefined;
+  });
+  /** Lo ya traducido antes de un texto (los 30 anteriores), para que sigan el tono y los nombres. */
+  function contextBefore(r: Row) {
+    const k = rows.findIndex((x) => x.t.id === r.t.id);
+    return rows.slice(0, Math.max(0, k)).flatMap((x) => {
+      const t = ed.textOf(x.t.id, target?.id), o = srcOf(x);
+      return t && o && !ed.machineOf(x.t.id, target?.id) ? [{ text: o, translation: t, kind: x.t.kind }] : [];
+    }).slice(-30);
+  }
+  // Al llegar a un texto, se piden los de su página que faltan (los motores frase a frase, solo unos pocos).
+  $effect(() => {
+    const r = visible[current];
+    if (!r || !mtOn) return;
+    void mtSettings.engine; void sug.retry;
+    const t = setTimeout(() => untrack(() => {
+      const few = sug.engine.batch < 10;
+      const pool = rows.filter((x) => x.page === r.page || (few && x.page === r.page + 1));
+      const from = few ? pool.findIndex((x) => x.t.id === r.t.id) : 0;
+      const want = pool.slice(Math.max(0, from), few ? from + 4 : undefined).filter((x) => srcOf(x) && !ed.textOf(x.t.id, target!.id));
+      if (want.length) sug.request({ from: source!.lang, to: target!.lang, context: contextBefore(want[0]), about }, want.map(item));
+    }), 350);
+    return () => clearTimeout(t);
+  });
+  function accept(r: Row | undefined) {
+    if (!r || !target || ed.textOf(r.t.id, target.id)) return;
+    const s = sug.get(r.t.id, srcOf(r));
+    if (s?.text) ed.setText(r.t.id, s.text, target.id, sug.engine.label());
+  }
+  /** Instala lo que falta (motor y modelos en el equipo) y vuelve a pedir las sugerencias. */
+  async function installMissing() {
+    const packs = sug.install;
+    if (!packs?.length) return;
+    try {
+      await installPacks(packs);
+      sug.error = undefined; sug.install = undefined; sug.retry++;
+    } catch { /* el error queda en ocr.error */ }
+  }
+  function setEngine(v: string) {
+    if (v === 'off') mtSettings.enabled = false;
+    else { mtSettings.enabled = true; mtSettings.engine = v as EngineId; }
+    saveMtSettings();
+  }
+  /** «Sugerir todo»: rellena los que faltan con la sugerencia y los marca para revisar (un solo paso). */
+  let filling = $state<{ done: number; total: number; ctrl: AbortController }>();
+  async function fillAll() {
+    if (filling || !source || !target) return;
+    const want = visible.filter((x) => srcOf(x) && !ed.textOf(x.t.id, target.id));
+    if (!want.length) { ed.toast = { text: 'No falta ninguno con original' }; return; }
+    const ctrl = new AbortController();
+    filling = { done: 0, total: want.length, ctrl };
+    let got: Record<string, string> = {};
+    try {
+      // Por páginas, en orden: cada una con lo anterior como contexto.
+      const pages = [...new Set(want.map((x) => x.page))];
+      for (const p of pages) {
+        const chunk = want.filter((x) => x.page === p);
+        const res = await sug.request({ from: source.lang, to: target.lang, context: contextBefore(chunk[0]), about }, chunk.map(item), { signal: ctrl.signal });
+        got = { ...got, ...res };
+        if (filling) filling.done += chunk.length;
+        if (sug.error) break;
+      }
+    } catch { /* cancelado */ }
+    filling = undefined;
+    const n = ed.applyTranslations(got, target.id, sug.engine.label());
+    if (n) ed.toast = { text: `${n} sugerencia${n === 1 ? '' : 's'} escrita${n === 1 ? '' : 's'}, marcada${n === 1 ? '' : 's'} para revisar`, undo: true };
+    else if (!sug.error) ed.toast = { text: 'No se ha podido sugerir ninguna' };
+  }
 
   const word = $derived(scrolled ? 'Tramo' : 'Página');
   const chapterAt = (i: number) => ed.chapters.find((x) => x.start === i)?.c;
@@ -129,10 +218,37 @@
         </label>
       {/if}
       <button class="btn small" onclick={onlangs}>Idiomas…</button>
+      <label class="small">Sugerencias
+        <select class="select" value={mtSettings.enabled ? mtSettings.engine : 'off'} onchange={(e) => setEngine(e.currentTarget.value)}>
+          <option value="off">Sin sugerencias</option>
+          {#each ENGINE_INFO as en (en.id)}<option value={en.id}>{en.name}</option>{/each}
+        </select>
+      </label>
+      <button class="btn small ghost" onclick={onsettings} title="Claves, modelos y servicios de traducción automática">Ajustes…</button>
       {#if target?.lettering === 'text'}
         <button class="btn small ghost" aria-pressed={ed.preview} onclick={() => (ed.preview = !ed.preview)} title="Pintar la traducción sobre la página, como en un lector">👁 Rotulado</button>
       {/if}
     </div>
+
+    {#if mtOn && (sug.error || sug.downloading || filling || (ocr.busy && sug.install))}
+      <div class="mt small" role="status">
+        {#if filling}
+          <span>Sugiriendo… {filling.done} de {filling.total}</span>
+          <button class="btn small ghost" onclick={() => filling?.ctrl.abort()}>Parar</button>
+        {:else if ocr.busy}
+          <span>Instalando… {mb(ocr.busy.done)} de {mb(ocr.busy.total)}</span>
+        {:else if sug.downloading}
+          <span>Descargando el modelo del traductor del navegador (solo la primera vez)…</span>
+        {:else if sug.install?.length}
+          <span>{sug.error}</span>
+          <button class="btn small primary" onclick={installMissing}>Instalar ({mb(sug.install.reduce((n, p) => n + packSize(p), 0))})</button>
+          {#if ocr.error}<span class="err">{ocr.error}</span>{/if}
+        {:else}
+          <span class="err">{sug.error}</span>
+          <button class="link" onclick={onsettings}>Ajustes</button>
+        {/if}
+      </div>
+    {/if}
 
     {#if !rows.length}
       <div class="empty">
@@ -151,6 +267,10 @@
         <span class="small"><strong>{done}</strong> de {rows.length} traducidos</span>
         <label class="small check"><input type="checkbox" checked={!!missing} onchange={toggleMissing} /> Solo los que faltan</label>
         <button class="btn small ghost" disabled={done === rows.length} onclick={nextMissing} title="Ir al siguiente sin traducir">Siguiente sin traducir →</button>
+        {#if mtOn}
+          <button class="btn small" disabled={!!filling || done === rows.length} onclick={fillAll}
+            title="Escribe la sugerencia en todos los que faltan{missing ? ' (de la lista)' : ''} y los marca para revisar">✨ Sugerir todo</button>
+        {/if}
       </div>
       <div class="heads small">
         <span>{source ? `${langName(source.lang)}${source.lettering === 'image' ? ' · original' : ''}` : 'Original'}</span>
@@ -185,12 +305,23 @@
                 {#if src && !ed.textOf(r.t.id, target.id)}
                   <button class="mini" tabindex="-1" onclick={() => ed.setText(r.t.id, src, target.id)} title="Copiar el original (nombres, onomatopeyas…)">⇥</button>
                 {/if}
+                {#if mtOn && src && !ed.textOf(r.t.id, target.id)}
+                  {@const sg = sug.get(r.t.id, src)}
+                  {#if sg?.loading}
+                    <p class="sugg small muted">Traduciendo…</p>
+                  {:else if sg?.text}
+                    <p class="sugg small"><span class="txt" lang={target.lang}>{sg.text}</span>
+                      <button class="use" tabindex="-1" onclick={() => { accept(r); go(i + 1); }} title="Usar la sugerencia y pasar al siguiente (Ctrl+Intro)">Usar <kbd>Ctrl</kbd>+<kbd>Intro</kbd></button></p>
+                  {/if}
+                {:else if ed.textOf(r.t.id, target.id) && ed.machineOf(r.t.id, target.id)}
+                  <p class="auto small" title="Sugerencia de {ed.machineOf(r.t.id, target.id)} sin tocar">Automática · revisar</p>
+                {/if}
               </div>
             </div>
           </li>
         {/each}
       </ol>
-      <p class="keys small muted"><kbd>Intro</kbd> siguiente · <kbd>Mayús</kbd>+<kbd>Intro</kbd> salto de línea · <kbd>Alt</kbd>+<kbd>↑</kbd><kbd>↓</kbd> anterior y siguiente · <kbd>Tab</kbd> también pasa al siguiente</p>
+      <p class="keys small muted"><kbd>Intro</kbd> siguiente · <kbd>Mayús</kbd>+<kbd>Intro</kbd> salto de línea · <kbd>Alt</kbd>+<kbd>↑</kbd><kbd>↓</kbd> anterior y siguiente · <kbd>Tab</kbd> también pasa al siguiente{#if mtOn} · <kbd>Ctrl</kbd>+<kbd>Intro</kbd> usar la sugerencia{/if}</p>
     {/if}
   </section>
 </div>
@@ -198,7 +329,7 @@
 <style>
   .translate { height: 100%; min-height: 0; display: grid; grid-template-columns: minmax(300px, 44%) 1fr; }
   .page { position: relative; min-height: 0; min-width: 0; }
-  .side { min-height: 0; display: grid; grid-template-rows: auto auto auto 1fr auto; border-left: 1px solid var(--line); background: var(--surface); }
+  .side { min-height: 0; display: flex; flex-direction: column; border-left: 1px solid var(--line); background: var(--surface); }
   .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
   .bar label { display: inline-flex; align-items: center; gap: 6px; }
   .bar .select { min-height: 32px; height: 32px; padding: 2px 8px; font-size: 14px; max-width: 220px; }
@@ -208,7 +339,7 @@
   .fill { height: 100%; background: var(--ok); transition: width var(--t); }
   .check { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
   .heads { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; padding: 6px 22px 6px 58px; border-bottom: 1px solid var(--line); color: var(--ink-2); font-weight: 700; }
-  .rows { list-style: none; margin: 0; padding: 4px 16px 16px; overflow-y: auto; min-height: 0; display: grid; align-content: start; gap: 4px; }
+  .rows { flex: 1; list-style: none; margin: 0; padding: 4px 16px 16px; overflow-y: auto; min-height: 0; display: grid; align-content: start; gap: 4px; }
   .group { position: sticky; top: -4px; z-index: 1; padding: 10px 0 4px; background: var(--surface); color: var(--ink-2); font-weight: 700; }
   .row { display: grid; grid-template-columns: 30px 1fr; gap: 6px; padding: 6px; border-radius: var(--r-sm, 10px); border: 1px solid transparent; }
   .row.on { border-color: var(--info); background: color-mix(in srgb, var(--info) 6%, transparent); }
@@ -225,6 +356,14 @@
   .mini { position: absolute; right: 4px; top: 6px; width: 26px; height: 26px; border: 0; border-radius: 6px; background: var(--surface); color: var(--ink-2); cursor: pointer; font: inherit; opacity: 0.7; }
   .mini:hover:not(:disabled) { opacity: 1; background: var(--surface-2); color: var(--ink); }
   .row:not(.on):not(:hover) .dst .mini { display: none; }
+  .mt { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 16px; border-bottom: 1px solid var(--line); background: var(--info-soft); }
+  .mt .err { color: var(--accent); font-weight: 600; }
+  .link { border: 0; background: none; padding: 0; color: inherit; font: inherit; font-weight: 700; text-decoration: underline; cursor: pointer; }
+  .sugg { margin: 4px 0 0; padding: 6px 8px; border-radius: 8px; background: var(--info-soft); display: flex; gap: 8px; align-items: flex-start; }
+  .sugg .txt { flex: 1; white-space: pre-wrap; }
+  .use { flex: none; border: 0; border-radius: 6px; padding: 2px 6px; background: var(--surface); color: var(--info); font: inherit; font-weight: 700; cursor: pointer; white-space: nowrap; }
+  .use kbd { font-size: 10px; }
+  .auto { margin: 2px 0 0; color: #9a6408; font-weight: 700; }
   .keys { margin: 0; padding: 8px 16px; border-top: 1px solid var(--line); }
   kbd { padding: 0 5px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; font: 600 11px var(--font); background: var(--surface-2); }
   .empty { margin: 16px; display: grid; gap: 8px; padding: 16px; border: 1px dashed var(--line); border-radius: var(--r); }
