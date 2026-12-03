@@ -73,6 +73,7 @@ Calcula en tu equipo la profundidad de cada viñeta con [Depth Anything V2 Small
 - **Se instala aparte,** como el OCR, y solo lo que use el equipo: al calcular la primera vez o desde Ajustes.
 - **Viñeta a viñeta:** cada viñeta se calcula y se normaliza por separado, sin contar los textos, y se compone un mapa gris de 768 px (unos 50–75 KB por página).
 - **Al leer no hace falta ningún modelo:** la vista de lectura pinta la página y su mapa con WebGL2. Empieza desactivada si el sistema pide reducir el movimiento.
+- **Sin efecto goma:** al leer, el mapa se amplía a la resolución de la página afilando los saltos entre una figura y su fondo (sin mezclar viñetas, sin tocar las pendientes suaves), y el hueco que deja una figura al moverse se rellena con la trama del fondo en lugar de estirar su contorno.
 
 ## Aplicación instalable (PWA)
 
