@@ -2,7 +2,8 @@
 // PP-OCRv5 por alfabeto. Son los modelos ONNX oficiales de PaddlePaddle (Apache-2.0), fijados por
 // commit y huella. scripts/ocr-assets.ts los prepara en public/ocr/ y la aplicación los instala
 // (descarga desde sí misma a la caché del navegador) cuando hacen falta.
-// Este fichero lo usa también el script con Node: solo datos, sin dependencias.
+// Este fichero lo usa también el script con Node: solo datos (y los modelos de profundidad de koma-js).
+import { depthModel, type DepthPrecision } from 'koma-js';
 
 export interface OcrFile { path: string; size: number; type: string }
 export interface OcrPack {
@@ -73,21 +74,22 @@ export const RUNTIME_GPU: OcrPack = {
 };
 
 /**
- * Profundidad para el paralaje (extensión depth, spec §10.1, D31): Depth Anything V2 Small (Apache-2.0)
- * de onnx-community, en tres versiones según dónde se calcula: int8 para la CPU, fp16 para las GPU que
- * admiten `shader-f16` (mismo resultado que fp32) y fp32 para las que no.
+ * Profundidad para el paralaje (extensión depth, spec §10.1, D31): los modelos de koma-js
+ * (DEPTH_MODELS, Depth Anything V2 Small de onnx-community, Apache-2.0), en tres versiones según dónde
+ * se calcula: int8 para la CPU, fp16 para las GPU que admiten `shader-f16` (mismo resultado que fp32) y
+ * fp32 para las que no.
  */
-const depthModel = (id: string, label: string, hint: string, size: number, file: string, sha256: string): OcrPack => ({
-  id, label, hint, langs: [],
-  files: [{ path: `ocr/${id}/model.onnx`, size, type: 'application/octet-stream' }],
-  source: { repo: 'onnx-community/depth-anything-v2-small', revision: '4472b7362082ad9968fee890ca0f1e5aca36b93d', sha256, file },
-});
-export const DEPTH = depthModel('depth', 'Profundidad para la CPU (int8)', 'Para calcular en el procesador, varias páginas a la vez.',
-  27_258_801, 'onnx/model_quantized.onnx', 'fcf51f1b230362b28690bb9d1809bf0431f29cad20534e3f589bd7285547f20d');
-export const DEPTH_F16 = depthModel('depth-f16', 'Profundidad para la GPU (fp16)', 'Para tarjetas gráficas con media precisión (la mayoría de las recientes y todos los Mac con Apple Silicon).',
-  49_642_442, 'onnx/model_fp16.onnx', '2df6223f206b5164e21f664ace61dabeb9bb6a49b8b5a3e00510b4807d0f5b04');
-export const DEPTH_F32 = depthModel('depth-f32', 'Profundidad para la GPU (fp32)', 'Para tarjetas gráficas sin media precisión.',
-  99_060_839, 'onnx/model.onnx', 'afb6a5c28f3b6bf1618c6e43f02073ef9dfdc70e937502d51603e57b0a1df10c');
+const depthPack = (id: string, precision: DepthPrecision, label: string, hint: string): OcrPack => {
+  const m = depthModel(precision);
+  return {
+    id, label, hint, langs: [],
+    files: [{ path: `ocr/${id}/model.onnx`, size: m.size, type: 'application/octet-stream' }],
+    source: { repo: m.repo, revision: m.revision, sha256: m.sha256, file: m.file },
+  };
+};
+export const DEPTH = depthPack('depth', 'int8', 'Profundidad para la CPU (int8)', 'Para calcular en el procesador, varias páginas a la vez.');
+export const DEPTH_F16 = depthPack('depth-f16', 'fp16', 'Profundidad para la GPU (fp16)', 'Para tarjetas gráficas con media precisión (la mayoría de las recientes y todos los Mac con Apple Silicon).');
+export const DEPTH_F32 = depthPack('depth-f32', 'fp32', 'Profundidad para la GPU (fp32)', 'Para tarjetas gráficas sin media precisión.');
 export const DEPTH_MODELS = [DEPTH_F16, DEPTH_F32, DEPTH];
 
 /** Modelo para un idioma (etiqueta BCP 47). */

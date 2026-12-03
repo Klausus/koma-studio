@@ -2,7 +2,7 @@
 // página, ejecuta Depth Anything V2 Small viñeta a viñeta con ONNX Runtime Web y devuelve el PNG del
 // mapa (extensión depth, spec §10.1). En la GPU (WebGPU) o en la CPU (un hilo; para ir más deprisa
 // se usan varios workers a la vez, uno por página).
-import { encodeDepthPng, estimateDepth, type Shape } from 'koma-js';
+import { checkDepthOutput, encodeDepthPng, estimateDepth, type Shape } from 'koma-js';
 
 type Session = import('ort-wasm').InferenceSession;
 type Ort = typeof import('ort-wasm');
@@ -30,18 +30,6 @@ async function decode(bytes: Uint8Array) {
   bitmap.close();
   const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
   return { width: img.width, height: img.height, data: new Uint8Array(img.data.buffer) };
-}
-
-/** Un resultado con valores no finitos o plano no sirve (drivers que calculan mal en fp16, por ejemplo). */
-function check(d: Float32Array) {
-  let lo = Infinity, hi = -Infinity;
-  for (let i = 0; i < d.length; i += 7) {
-    const v = d[i];
-    if (!Number.isFinite(v)) throw new Error('resultado anómalo (valores no finitos)');
-    if (v < lo) lo = v;
-    if (v > hi) hi = v;
-  }
-  if (!(hi - lo > 1e-6)) throw new Error('resultado anómalo (mapa plano)');
 }
 
 self.onmessage = async (ev: MessageEvent<DepthRequest>) => {
@@ -82,7 +70,7 @@ self.onmessage = async (ev: MessageEvent<DepthRequest>) => {
       const data = (o.location === 'gpu-buffer' ? await o.getData() : o.data) as Float32Array;
       o.dispose?.();
       inferMs += performance.now() - a; n++;
-      check(data);
+      checkDepthOutput(data);
       return data;
     }, { onProgress: (done, total) => post({ type: 'progress', id, done, total }), signal: ctrl.signal });
     const png = encodeDepthPng(map);

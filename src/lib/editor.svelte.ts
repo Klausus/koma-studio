@@ -3,7 +3,7 @@
 // Cada cambio guarda cómo estaba la página antes (viñetas, regiones de texto y lo que dicen en cada
 // traducción), así deshacer es inmediato y vuelve a la página donde se hizo.
 import { convertShape, insertOnEdge, longestEdge, removeVertex, translate, center, contains, area, bbox, type ShapeType } from './geometry.ts';
-import { canonicalLang, orderPanels, type ContentsEntry, type DetectedBubble, type InputFile, type PackEntry, type Manifest, type Page, type Panel, type RecutPlan, type Shape, type TextRegion, type TranslationFile, type TranslationRef } from 'koma-js';
+import { canonicalLang, depthKey, depthResourceName, orderPanels, type ContentsEntry, type DetectedBubble, type InputFile, type PackEntry, type Manifest, type Page, type Panel, type RecutPlan, type Shape, type TextRegion, type TranslationFile, type TranslationRef } from 'koma-js';
 
 export type Tool = 'select' | 'rect' | 'ellipse' | 'polygon';
 export type Layer = 'panels' | 'texts';
@@ -28,13 +28,7 @@ interface Step {
 const clone = <T>(v: T): T => structuredClone($state.snapshot(v)) as T;
 
 /** Con qué viñetas y textos se calculó un mapa de profundidad: si cambian, el mapa está desactualizado. */
-const shapesKey = (pg: Page) => JSON.stringify($state.snapshot([(pg.panels ?? []).map((p) => p.shape), (pg.texts ?? []).map((t) => t.shape)]));
-/** Huella corta (FNV-1a) para el nombre del mapa: cambia si cambia el contenido. */
-function hash8(b: Uint8Array): string {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < b.length; i++) h = Math.imul(h ^ b[i], 0x01000193);
-  return (h >>> 0).toString(16).padStart(8, '0');
-}
+const shapesKey = (pg: Page) => depthKey($state.snapshot(pg) as Page);
 const KIND_LABEL: Record<string, string> = { speech: 'bocadillo', thought: 'pensamiento', shout: 'grito', whisper: 'susurro', caption: 'cartela', narration: 'narración', sfx: 'onomatopeya', sign: 'cartel', other: 'texto' };
 
 /**
@@ -168,8 +162,7 @@ export class EditorState {
   get depthCount() { void this.depthTick; return this.doc.pages.filter((p) => p.depth).length; }
   setDepth(i: number, png: Uint8Array, key = shapesKey(this.doc.pages[i])) {
     const pg = this.doc.pages[i];
-    const safe = pg.id.replace(/[^\p{L}\p{N}._-]+/gu, '-');
-    const name = `depth/${safe}-${hash8(png)}.png`;
+    const name = depthResourceName(pg.id, png);
     this.forget(pg.depth, pg);
     this.pack[name] = png;
     pg.depth = name;
