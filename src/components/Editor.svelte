@@ -14,7 +14,7 @@
   import OcrInstallDialog from './editor/OcrInstallDialog.svelte';
   import { missing, missingFor, ocr, refreshOcr } from '../lib/ocr/install.svelte.ts';
   import { dictPacksFor, loadLexicon } from '../lib/ocr/lexicon.svelte.ts';
-  import { correctSpanish, repeatedWords } from '../lib/ocr/correct.ts';
+  import { reviewTexts, wordsOf } from 'koma-js';
   import { estimatePages, stop as stopDepth } from '../lib/depth/engine.ts';
   import { BACKEND_LABEL, chosen, depthSettings, detect, markGpuBad, packsFor, workersFor } from '../lib/depth/device.svelte.ts';
   import DepthPanel from './editor/DepthPanel.svelte';
@@ -381,12 +381,12 @@
       try {
         if (job) job.title = 'Revisando las palabras…';
         const lex = await loadLexicon(img.lang);
-        const read = [...results.values()].flatMap((r) => Object.values(r));
-        // Valen las palabras repetidas en lo leído (nombres propios) y las de la transcripción ya hecha.
-        const known = repeatedWords(read);
-        for (const t of Object.values(ed.files[img.id]?.texts ?? {})) for (const m of t.matchAll(/\p{L}{2,}/gu)) known.add(m[0].toLocaleLowerCase('es'));
-        for (const out of results.values()) for (const [rid, t] of Object.entries(out)) {
-          const r = correctSpanish(t, lex, known);
+        // La revisión de koma-js: valen las palabras repetidas en lo leído (nombres propios) y las de
+        // la transcripción ya hecha.
+        const read = Object.assign({}, ...results.values()) as Record<string, string>;
+        const review = reviewTexts(read, lex, wordsOf(Object.values(ed.files[img.id]?.texts ?? {})));
+        for (const out of results.values()) for (const rid of Object.keys(out)) {
+          const r = review[rid];
           if (r.fixes.length) { out[rid] = r.text; corrected++; }
           if ((r.fixes.length || r.unknown.length) && !low.includes(rid)) low.push(rid);
         }

@@ -58,6 +58,7 @@ self.onmessage = async (ev: MessageEvent<DepthRequest>) => {
         executionProviders: [m.gpu ? 'webgpu' : 'wasm'],
         // El modelo fp16 no admite todas las optimizaciones del grafo.
         graphOptimizationLevel: m.f16 ? 'basic' : 'all',
+        logSeverityLevel: 3,
       });
       return { ort, session };
     })();

@@ -1,9 +1,8 @@
 // OCR en segundo plano (Web Worker), para que el editor no se note pesado mientras lee (D32): decodifica
 // la página una vez, separa las líneas de cada región y las lee con PP-OCRv5 en la CPU (un hilo; para
 // ir más deprisa se usan varios workers, una página cada uno).
-import type { Shape } from 'koma-js';
-import { ctcDecode } from './lines.ts';
-import { readRegion } from './region.ts';
+// El procesado de las regiones es el de koma-js (el mismo que el OCR en Node: koma ocr, MCP).
+import { ctcDecode, readRegion, type Shape } from 'koma-js';
 
 type Ort = typeof import('ort-wasm');
 type Session = import('ort-wasm').InferenceSession;
@@ -44,7 +43,7 @@ self.onmessage = async (ev: MessageEvent<OcrRequest>) => {
       ort.env.wasm.numThreads = 1;
       // Sin los avisos de carga del modelo (inicializadores sin usar), que el navegador muestra como errores.
       ort.env.logLevel = 'error';
-      const session = await ort.InferenceSession.create(new Uint8Array(m.model), { executionProviders: ['wasm'], graphOptimizationLevel: 'all' });
+      const session = await ort.InferenceSession.create(new Uint8Array(m.model), { executionProviders: ['wasm'], graphOptimizationLevel: 'all', logSeverityLevel: 3 });
       return { ort, session, chars: m.chars };
     })();
     try { await ready; post({ type: 'ready' }); } catch (e) { ready = undefined; post({ type: 'error', message: (e as Error).message }); }

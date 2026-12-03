@@ -57,6 +57,7 @@ Lee el texto de los bocadillos y lo escribe en la transcripción. Funciona en tu
 - **Diccionario (opcional, español):** revisa las palabras con el diccionario del país de la transcripción (Hunspell de LibreOffice, 23 países) y las palabras más usadas en subtítulos. Corrige lo claro (un acento, una letra de más o confundida, «¡» leído como «I») y marca para revisar lo que no está en el diccionario. Los nombres que se repiten valen.
 - **Revisión:** los textos leídos con poca seguridad, o corregidos o dudosos según el diccionario, se marcan como «Revisar».
 - **Herramienta anotada:** queda en la transcripción (`source.tool`).
+- **El mismo OCR en la terminal y para una IA:** el procesado de las regiones y la revisión con diccionario son los de koma-js, que también lo usa en Node con `koma ocr` y con su servidor MCP (`koma mcp`).
 
 `npm run ocr:assets` prepara el motor y los modelos en `public/ocr/`: los modelos se descargan fijados por commit y se comprueba su huella SHA-256. Lo hacen solos `npm run dev` y `npm run build`.
 

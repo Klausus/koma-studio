@@ -59,7 +59,7 @@ export default defineConfig({
       'ort-webgpu': here('./node_modules/onnxruntime-web/dist/ort.webgpu.min.mjs'),
     },
   },
-  optimizeDeps: { include: ['ajv/dist/2020.js', 'ajv-formats', 'image-size'], exclude: ['koma-js'] },
+  optimizeDeps: { include: ['ajv/dist/2020.js', 'ajv-formats', 'image-size', 'nspell'], exclude: ['koma-js'] },
   server: { fs: { allow: ['..'] } },
   // El worker de la profundidad carga ONNX Runtime con import(): necesita módulos ES.
   worker: { format: 'es' },
