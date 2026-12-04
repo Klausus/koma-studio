@@ -37,8 +37,8 @@
         <button class="option" role="radio" aria-checked={format === 'same'} onclick={() => (format = 'same')}>
           <span class="dot" aria-hidden="true"></span>
           <span class="text">
-            <strong>Como las originales ({lossyName}, calidad 95 %)</strong>
-            <span class="small muted">Ocupan parecido. Al comprimir de nuevo se pierde algo de calidad, muy poco.</span>
+            <strong>{lossyName === 'JPEG' ? 'Como las originales (JPEG, con su misma calidad)' : 'Como las originales (JPEG con su misma calidad, WebP al 90 %)'}</strong>
+            <span class="small muted">Ocupan casi lo mismo. Al comprimir de nuevo se pierde algo de calidad, muy poco.</span>
           </span>
         </button>
         <button class="option" role="radio" aria-checked={format === 'png'} onclick={() => (format = 'png')}>
