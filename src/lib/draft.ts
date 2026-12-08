@@ -59,14 +59,16 @@ export function buildDraft(o: Opened): Draft {
   const imageLang = m.translations?.find((t) => t.lettering === 'image')?.lang ?? '';
   const pageIndex = new Map(m.pages.map((p, i) => [p.id, i]));
 
+  const formatsNow = strip && !formats.includes('webtoon') ? [...formats, 'webtoon'] : formats;
+  const unitGuess = defaultUnit(tradition, formatsNow);
   return {
     tradition: { value: tradition, source: tradition ? src : undefined },
-    formats: { value: strip && !formats.includes('webtoon') ? [...formats, 'webtoon'] : formats, source: formats.length ? src : strip ? 'pages' : undefined },
+    formats: { value: formatsNow, source: formats.length ? src : strip ? 'pages' : undefined },
     readingDirection: { value: md.readingDirection ?? 'ltr', source: dirDetected && md.readingDirection ? src : undefined },
     layout: { value: strip ? 'scrolled' : 'paged', source: md.layout === 'scrolled' ? src : strip ? 'pages' : undefined },
     series: first(md.series?.title) ? { value: first(md.series?.title), source: src } : { value: name.series ?? '', source: name.series ? 'filename' : undefined },
     title: first(md.title) ? { value: first(md.title), source: src } : { value: name.title ?? '', source: name.title ? 'filename' : undefined },
-    unitType: md.unit ? { value: md.unit.type, source: src } : { value: name.unitType ?? 'volume', source: name.unitType ? 'filename' : undefined },
+    unitType: md.unit ? { value: md.unit.type, source: src } : name.unitType ? { value: name.unitType, source: 'filename' } : { value: unitGuess, source: unitGuess === 'volume' ? undefined : 'kind' },
     number: md.unit?.number ? { value: md.unit.number, source: src } : { value: name.number ?? '', source: name.number ? 'filename' : undefined },
     lang: { value: imageLang, source: imageLang ? src : undefined },
     chapters: {
@@ -104,6 +106,17 @@ export function draftFromDoc(o: Opened, m: Manifest): Draft {
 
 /** Sentido de lectura habitual de cada tradición. */
 export const defaultDirection = (t: Tradition | undefined): 'ltr' | 'rtl' => (t === 'manga' ? 'rtl' : 'ltr');
+
+/** Qué suele ser el archivo según el tipo de obra: un episodio si es webtoon, un número (grapa) si es cómic americano y, si no, un tomo. */
+export const defaultUnit = (t: Tradition | undefined, formats: readonly string[]): string =>
+  formats.includes('webtoon') ? 'episode' : t === 'american' ? 'issue' : 'volume';
+
+/** El tipo de archivo sigue al tipo de obra, salvo que venga del archivo o lo hayas elegido tú. */
+export function followKind(d: Draft) {
+  if (d.unitType.edited || (d.unitType.source && d.unitType.source !== 'kind')) return;
+  const value = defaultUnit(d.tradition.value, d.formats.value);
+  d.unitType = value === 'volume' ? { value } : { value, source: 'kind' };
+}
 
 /**
  * Un texto en varios idiomas con el de un idioma cambiado: el borrador muestra el primero, así que se

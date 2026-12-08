@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { defaultDirection, FORMATS, type Draft, type Tradition } from '../../lib/draft.ts';
+  import { defaultDirection, followKind, FORMATS, type Draft, type Tradition } from '../../lib/draft.ts';
   import type { Opened } from '../../lib/open.ts';
   import SourceBadge from '../ui/SourceBadge.svelte';
   import PageImage from '../ui/PageImage.svelte';
@@ -24,11 +24,19 @@
     if (!d.readingDirection.edited && !d.readingDirection.source || d.readingDirection.source === 'kind') {
       d.readingDirection = { value: defaultDirection(t), source: 'kind' };
     }
+    followKind(d);
+  }
+  /** Sin formato especial: lo normal, publicado por tomos, números o capítulos (eso lo dice la unidad, en «La obra»). */
+  function plainFormat() {
+    if (d.formats.value.includes('webtoon') && !d.layout.edited) d.layout = { value: 'paged', source: d.layout.source };
+    d.formats = { value: [], edited: true };
+    followKind(d);
   }
   function toggleFormat(f: string) {
     const on = d.formats.value.includes(f);
     d.formats = { value: on ? d.formats.value.filter((x) => x !== f) : [...d.formats.value, f], edited: true };
     if (f === 'webtoon' && !d.layout.edited) d.layout = { value: on ? 'paged' : 'scrolled', source: d.layout.source };
+    followKind(d);
   }
 
   // Dos páginas de muestra (las primeras que no son la portada) para ver el sentido de lectura.
@@ -52,8 +60,9 @@
 </div>
 
 <div class="field">
-  <span class="label">Formato <span class="hint">(opcional, puedes marcar varios)</span> <SourceBadge source={d.formats.source} edited={d.formats.edited} /></span>
+  <span class="label">Formato <span class="hint">(si es una forma especial; puedes marcar varias)</span> <SourceBadge source={d.formats.source} edited={d.formats.edited} /></span>
   <div class="chips">
+    <button class="chip" aria-pressed={!d.formats.value.length} onclick={plainFormat} title="Lo habitual: una serie o una obra publicada por tomos, números o capítulos (Akira, Spider-Man, Astérix…). El tomo o el número se indica en «La obra».">Normal (tomos, números o capítulos)</button>
     {#each FORMATS as f}
       <button class="chip" aria-pressed={d.formats.value.includes(f)} onclick={() => toggleFormat(f)}>{FORMAT_LABEL[f]}</button>
     {/each}
@@ -101,7 +110,8 @@
 <style>
   .lead { margin: 10px 0 24px; font-size: 16px; }
   .field { margin-bottom: 28px; }
-  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+  /* Tres y tres: arriba los asiáticos (manga, manhwa, manhua) y abajo los occidentales y otros. */
+  .cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
   .choice { display: grid; justify-items: start; gap: 2px; padding: 14px; text-align: left; font: inherit; color: var(--ink); background: var(--surface); border: 2px solid var(--line); border-radius: var(--r); cursor: pointer; transition: all var(--t) var(--ease); }
   .choice:hover { border-color: var(--ink-3); }
   .choice[aria-checked="true"] { border-color: var(--accent); background: var(--accent-soft); }

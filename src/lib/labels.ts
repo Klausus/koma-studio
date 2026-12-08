@@ -28,8 +28,8 @@ export function formatName(fileName: string, isFolder: boolean): string {
 export const UNIT_TYPES: { id: string; label: string; hint: string }[] = [
   { id: 'volume', label: 'Tomo', hint: 'Un volumen recopilatorio' },
   { id: 'chapter', label: 'Capítulo', hint: 'Un capítulo suelto' },
-  { id: 'issue', label: 'Número', hint: 'Una grapa o número de cómic' },
-  { id: 'episode', label: 'Episodio', hint: 'Un episodio de webtoon' },
+  { id: 'issue', label: 'Número (grapas)', hint: 'Un número suelto de cómic, en grapa' },
+  { id: 'episode', label: 'Episodio (webtoon)', hint: 'Una entrega de un webtoon' },
   { id: 'oneshot', label: 'Autoconclusivo', hint: 'Una historia completa' },
   { id: 'special', label: 'Especial', hint: 'Extra, recopilatorio especial…' },
 ];
