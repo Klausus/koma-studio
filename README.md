@@ -20,7 +20,7 @@ Primera versión en desarrollo (Fase 3 de la [hoja de ruta](https://github.com/K
 - **Viñetas:** detección automática en una página, en todas o en toda la tira de un webtoon. Además:
   - dibujo y ajuste de rectángulos, elipses y polígonos, con cambio de forma y vértices;
   - orden de lectura visible, que se cambia arrastrando o se calcula según el sentido de lectura.
-- **Textos:** detección automática de bocadillos y cartelas, y regiones dibujadas a mano. Además:
+- **Textos:** detección automática del texto y regiones dibujadas a mano. Con el modelo de detección de texto (PP-OCRv5 det, 4,8 MB, se ofrece instalarlo la primera vez) encuentra también cartelas oscuras, texto suelto sobre el dibujo y onomatopeyas, no marca caras como bocadillos y comprueba con el OCR lo dudoso; sin él, los bocadillos claros con contorno. Se ejecuta en la GPU (WebGPU) o en la CPU: en automático, lo más rápido de este equipo, medido la primera vez (en un Mac con A18 Pro, en Chrome, la GPU: 141 ms por página frente a 720 en la CPU; 5 tramos de webtoon en unos 5 s). Además:
   - cada región con su tipo, su viñeta, su fondo y su color;
   - la transcripción del texto de las imágenes y las traducciones, con su procedencia;
   - vista previa del rotulado.

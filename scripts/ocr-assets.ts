@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DEPTH_MODELS, MODELS, RUNTIME, RUNTIME_GPU } from '../src/lib/ocr/packs.ts';
+import { DEPTH_MODELS, MODELS, RUNTIME, RUNTIME_GPU, TEXT_DET } from '../src/lib/ocr/packs.ts';
 import { DICTS } from '../src/lib/ocr/dictionaries.ts';
 import { BERGAMOT_RUNTIME } from '../src/lib/mt/bergamot-packs.ts';
 
@@ -56,13 +56,13 @@ for (const m of MODELS) {
     writeFileSync(chars, JSON.stringify({ model: s.repo, revision: s.revision, chars: dict }));
   }
 }
-// Profundidad (paralaje): un fichero ONNX por versión (CPU int8, GPU fp16 y fp32).
-for (const d of DEPTH_MODELS) {
+// Profundidad (paralaje): un fichero ONNX por versión (CPU int8, GPU fp16 y fp32), y la detección de texto.
+for (const d of [...DEPTH_MODELS, TEXT_DET]) {
   const s = d.source!;
   const onnx = pub(d.files[0].path);
   mkdirSync(dirname(onnx), { recursive: true });
   if (!existsSync(onnx) || sha256(readFileSync(onnx)) !== s.sha256) {
-    process.stdout.write(`Profundidad: descargando ${d.label} (${(d.files[0].size / 1e6).toFixed(1)} MB)… `);
+    process.stdout.write(`Descargando ${d.label} (${(d.files[0].size / 1e6).toFixed(1)} MB)… `);
     const bytes = new Uint8Array(await (await fetch(`https://huggingface.co/${s.repo}/resolve/${s.revision}/${s.file}`)).arrayBuffer());
     if (sha256(bytes) !== s.sha256) throw new Error(`${d.id}: la huella del modelo no coincide`);
     writeFileSync(onnx, bytes);

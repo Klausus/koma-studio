@@ -1,7 +1,7 @@
 // Instalación de los paquetes de OCR: se descargan de la propia aplicación (public/ocr/) a una caché
 // del navegador, con progreso, y desde entonces funcionan sin conexión (el service worker los sirve
 // de ahí). Quitar un paquete borra sus ficheros de esa caché.
-import { DEPTH_MODELS, MODELS, RUNTIME, RUNTIME_GPU, modelFor, packSize, type OcrPack } from './packs.ts';
+import { DEPTH_MODELS, MODELS, RUNTIME, RUNTIME_GPU, TEXT_DET, modelFor, packSize, type OcrPack } from './packs.ts';
 import { DICTS } from './dictionaries.ts';
 import { BERGAMOT_RUNTIME, MT_PACKS } from '../mt/bergamot-packs.ts';
 
@@ -22,7 +22,7 @@ export async function refreshOcr() {
   if (!('caches' in window)) { ocr.checked = true; return; }
   const cache = await caches.open(CACHE);
   const installed: Record<string, boolean> = {};
-  for (const p of [RUNTIME, RUNTIME_GPU, ...MODELS, ...DEPTH_MODELS, ...DICTS, BERGAMOT_RUNTIME, ...MT_PACKS]) {
+  for (const p of [RUNTIME, RUNTIME_GPU, TEXT_DET, ...MODELS, ...DEPTH_MODELS, ...DICTS, BERGAMOT_RUNTIME, ...MT_PACKS]) {
     installed[p.id] = (await Promise.all(p.files.map((f) => cache.match(url(f.path))))).every(Boolean);
   }
   ocr.installed = installed;

@@ -3,7 +3,7 @@
 // commit y huella. scripts/ocr-assets.ts los prepara en public/ocr/ y la aplicación los instala
 // (descarga desde sí misma a la caché del navegador) cuando hacen falta.
 // Este fichero lo usa también el script con Node: solo datos (y los modelos de profundidad de koma-js).
-import { depthModel, type DepthPrecision } from 'koma-js';
+import { depthModel, TEXT_DET_MODEL, type DepthPrecision } from 'koma-js';
 
 export interface OcrFile { path: string; size: number; type: string }
 export interface OcrPack {
@@ -91,6 +91,19 @@ export const DEPTH = depthPack('depth', 'int8', 'Profundidad para la CPU (int8)'
 export const DEPTH_F16 = depthPack('depth-f16', 'fp16', 'Profundidad para la GPU (fp16)', 'Para tarjetas gráficas con media precisión (la mayoría de las recientes y todos los Mac con Apple Silicon).');
 export const DEPTH_F32 = depthPack('depth-f32', 'fp32', 'Profundidad para la GPU (fp32)', 'Para tarjetas gráficas sin media precisión.');
 export const DEPTH_MODELS = [DEPTH_F16, DEPTH_F32, DEPTH];
+
+/**
+ * Detección de texto (PP-OCRv5 mobile det de PaddlePaddle, Apache-2.0, el TEXT_DET_MODEL de koma-js):
+ * encuentra el texto de la página con cualquier fondo (cartelas oscuras, texto suelto, onomatopeyas) y
+ * descarta los «bocadillos» sin texto. Sirve para todos los idiomas.
+ */
+export const TEXT_DET: OcrPack = {
+  id: 'det', label: 'Detección de texto',
+  hint: 'Encuentra también cartelas oscuras, texto suelto sobre el dibujo y onomatopeyas, y no marca caras como bocadillos. Para todos los idiomas.',
+  langs: [],
+  files: [{ path: 'ocr/det/model.onnx', size: TEXT_DET_MODEL.size, type: 'application/octet-stream' }],
+  source: { repo: TEXT_DET_MODEL.repo, revision: TEXT_DET_MODEL.revision, sha256: TEXT_DET_MODEL.sha256, file: 'inference.onnx' },
+};
 
 /** Modelo para un idioma (etiqueta BCP 47). */
 export function modelFor(lang: string | undefined): OcrPack | undefined {

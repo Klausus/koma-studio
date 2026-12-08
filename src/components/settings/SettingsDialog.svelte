@@ -4,6 +4,7 @@
   import { onMount } from 'svelte';
   import OcrPacks from './OcrPacks.svelte';
   import DepthSettings from './DepthSettings.svelte';
+  import TextDetSettings from './TextDetSettings.svelte';
   import CpuWorkers from './CpuWorkers.svelte';
   import DictSettings from './DictSettings.svelte';
   import MtSettings from './MtSettings.svelte';
@@ -79,6 +80,8 @@
           <h3>Reconocimiento de texto (OCR)</h3>
           <p class="intro small muted">Lee el texto de los bocadillos para transcribirlo. Funciona en tu equipo con <b>PaddleOCR</b> (PP-OCRv5): instala el motor y los idiomas que vayas a usar. Se descargan una vez desde la propia aplicación y después funcionan sin conexión.</p>
           <OcrPacks />
+          <h4>Detección de texto</h4>
+          <TextDetSettings />
           <h4>Revisión con diccionario</h4>
           <DictSettings />
           <h4>Rendimiento</h4>

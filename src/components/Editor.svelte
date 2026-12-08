@@ -14,7 +14,8 @@
   import OcrInstallDialog from './editor/OcrInstallDialog.svelte';
   import { missing, missingFor, ocr, refreshOcr } from '../lib/ocr/install.svelte.ts';
   import { dictPacksFor, loadLexicon } from '../lib/ocr/lexicon.svelte.ts';
-  import { reviewTexts, wordsOf } from 'koma-js';
+  import { combineTextDetections, groupTextLines, reviewTexts, wordsOf } from 'koma-js';
+  import { chosenDet, detectLines, detInstalled, detPacks, stopDet } from '../lib/textdet/engine.svelte.ts';
   import { estimatePages, stop as stopDepth } from '../lib/depth/engine.ts';
   import { BACKEND_LABEL, chosen, depthSettings, detect, markGpuBad, packsFor, workersFor } from '../lib/depth/device.svelte.ts';
   import DepthPanel from './editor/DepthPanel.svelte';
@@ -220,11 +221,28 @@
   /** Altura de letra del rotulado medida en páginas anteriores: ayuda en las que tienen poco texto. */
   let letterHeight: number | undefined;
 
-  async function runTexts(label: string, indexes: number[]) {
+  /** Ya se ofreció instalar la detección de texto con el modelo (para no insistir en cada detección). */
+  const DET_OFFERED = 'koma.textdet.offered';
+  const detOffered = () => { try { return !!localStorage.getItem(DET_OFFERED); } catch { return true; } };
+
+  async function runTexts(label: string, indexes: number[], classic = false) {
     if (job || !indexes.length) return;
+    if (!ocr.checked) await refreshOcr();
+    // Con el modelo de detección de texto si está instalado; si no, la primera vez se ofrece (y con
+    // «Ahora no» se detecta como siempre, solo los bocadillos claros).
+    if (!classic && !detInstalled() && !detOffered()) {
+      try { localStorage.setItem(DET_OFFERED, '1'); } catch { /* sin almacenamiento */ }
+      ocrInstall = { packs: missing(detPacks()), det: true, then: () => runTexts(label, indexes), later: () => runTexts(label, indexes, true) };
+      return;
+    }
+    const model = !classic && detInstalled();
+    const det = model ? await chosenDet() : undefined;
     const ctrl = new AbortController();
-    job = { label, done: 0, total: indexes.length, ctrl };
+    job = { label, title: model ? `Detectando el texto (${det!.backend === 'gpu' ? 'GPU' : 'CPU'})…` : undefined, done: 0, total: indexes.length, ctrl };
     const found = new Map<number, DetectedBubble[]>();
+    // Regiones nuevas dudosas del modelo, para comprobarlas con el OCR (si está instalado su idioma).
+    const doubtful = new Map<number, { id: string; shape: TextRegion['shape'] }[]>();
+    let used = det?.backend;
     try {
       for (const i of indexes) {
         if (ctrl.signal.aborted) break;
@@ -232,25 +250,49 @@
         if (f) {
           const r = await detectTexts(f, letterHeight);
           if (r.letterHeight) letterHeight = r.letterHeight;
-          if (r.bubbles.length) found.set(i, r.bubbles);
+          if (det) {
+            const d = await detectLines(f, det.backend);
+            used = d.backend;
+            const regions = groupTextLines(d.lines, d.width, d.height);
+            const all = combineTextDetections(r.bubbles, d.lines, regions, { width: d.width, height: d.height });
+            const sure: DetectedBubble[] = [], check: { id: string; shape: TextRegion['shape'] }[] = [];
+            all.forEach(({ score, ...b }, k) => {
+              const narrow = b.shape.type === 'rect' && b.shape.w * d.width < 60;
+              if (score !== undefined && (score < 0.95 || narrow)) check.push({ id: `d${k}`, shape: b.shape }); else sure.push(b);
+            });
+            if (sure.length || check.length) found.set(i, sure);
+            if (check.length) doubtful.set(i, check);
+          } else if (r.bubbles.length) found.set(i, r.bubbles);
         }
         if (job) job.done++;
       }
+      // Lo dudoso: se queda si el OCR lee algo (con el idioma de la transcripción, si está instalado).
+      const img = ed.refs.find((x) => x.lettering === 'image');
+      const pack = img ? modelFor(img.lang) : undefined;
+      if (doubtful.size && pack && !missingFor(img!.lang).length && !ctrl.signal.aborted) {
+        if (job) job.title = 'Comprobando lo dudoso…';
+        const tasks = [...doubtful].flatMap(([i, regions]) => { const f = fileOf(i); return f ? [{ index: i, file: f, regions }] : []; });
+        const read = new Set<string>();
+        await readPages(tasks, pack, workersFor(await detect()), img!.lang, { signal: ctrl.signal, onRegion: (i, id, res) => { if (res.text) read.add(`${i}:${id}`); } });
+        for (const [i, regions] of doubtful) for (const r of regions) if (read.has(`${i}:${r.id}`)) found.get(i)?.push({ kind: 'caption', shape: r.shape });
+      } else for (const [i, regions] of doubtful) for (const r of regions) found.get(i)?.push({ kind: 'caption', shape: r.shape });
     } catch (e) {
       ed.toast = { text: `No se han podido detectar: ${(e as Error).message}` };
     }
     const cancelled = ctrl.signal.aborted;
     job = undefined;
+    for (const [i, b] of found) if (!b.length) found.delete(i);
     // De una vez: un solo «deshacer» lo quita todo. Lo que ya estaba dibujado no se toca.
     const n = ed.addDetectedTexts(found, label);
-    if (n) ed.toast = { text: `${cancelled ? 'Detección parada. ' : ''}${n} bocadillo${n === 1 ? '' : 's'} en ${found.size} página${found.size === 1 ? '' : 's'}. Revisa y escribe lo que dicen.`, undo: true };
+    const how = used ? ` · ${used === 'gpu' ? 'GPU' : 'CPU'}` : '';
+    if (n) ed.toast = { text: `${cancelled ? 'Detección parada. ' : ''}${n} ${n === 1 ? 'región' : 'regiones'} de texto en ${found.size} página${found.size === 1 ? '' : 's'}${how}. Revisa y escribe lo que dicen.`, undo: true };
     else if (cancelled) ed.toast = { text: 'Detección cancelada' };
-    else ed.toast = { text: found.size ? 'Ya estaban todos: no hay bocadillos nuevos' : 'No se han encontrado bocadillos: dibújalos con R, E o P' };
+    else ed.toast = { text: found.size ? 'Ya estaban todos: no hay textos nuevos' : 'No se ha encontrado texto: dibuja las regiones con R, E o P' };
   }
   // --- OCR: leer el texto de las regiones ---------------------------------------------------------
   let langsPreset = $state<'image'>();
   function openLangs(preset?: 'image') { langsPreset = preset; langsOpen = true; }
-  let ocrInstall = $state<{ packs: OcrPack[]; lang?: string; then: () => void; depth?: boolean }>();
+  let ocrInstall = $state<{ packs: OcrPack[]; lang?: string; then: () => void; later?: () => void; depth?: boolean; det?: boolean }>();
 
   // --- Profundidad (extensión depth, spec §10.1) ------------------------------------------------------
   /**
@@ -309,7 +351,7 @@
     if (scope === 'page' && done) ed.showDepth = true;
   }
   class GpuSlow extends Error { constructor() { super('la GPU va más lenta que la CPU'); } }
-  onDestroy(() => { stopDepth(); stopOcr(); });
+  onDestroy(() => { stopDepth(); stopOcr(); stopDet(); });
 
   /**
    * Lee el texto de las imágenes y lo escribe en la transcripción (la traducción rotulada en la
@@ -705,8 +747,9 @@
 {/if}
 
 {#if ocrInstall}
-  <OcrInstallDialog packs={ocrInstall.packs} lang={ocrInstall.lang} onclose={() => (ocrInstall = undefined)}
+  <OcrInstallDialog packs={ocrInstall.packs} lang={ocrInstall.lang} onclose={() => { const later = ocrInstall?.later; ocrInstall = undefined; later?.(); }}
     {...ocrInstall.depth ? { title: 'Calcular la profundidad', intro: 'Para calcular la profundidad hace falta instalar, una sola vez:', action: 'Instalar y calcular' } : {}}
+    {...ocrInstall.det ? { title: 'Detectar el texto', intro: 'Para encontrar también cartelas oscuras, texto suelto sobre el dibujo y onomatopeyas, y no marcar caras como bocadillos, hace falta instalar una sola vez (con «Ahora no» se detectan solo los bocadillos claros):', action: 'Instalar y detectar' } : {}}
     ondone={() => { const then = ocrInstall?.then; ocrInstall = undefined; then?.(); }} />
 {/if}
 
