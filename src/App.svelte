@@ -10,8 +10,9 @@
   import { Session } from './lib/session.svelte.ts';
   import { extrasOf, fingerprint, loadDocument } from './lib/editor.svelte.ts';
   import { applyUpdate, onLaunchFiles, pwa } from './lib/pwa.svelte.ts';
-  import { refreshOcr } from './lib/ocr/install.svelte.ts';
   import SettingsDialog from './components/settings/SettingsDialog.svelte';
+  import SetupDialog from './components/SetupDialog.svelte';
+  import { loadSetup, pendingGroups, setup } from './lib/setup.svelte.ts';
   import type { Manifest } from 'koma-js';
 
   type Screen = 'home' | 'opening' | 'recover' | 'wizard' | 'editor';
@@ -31,7 +32,9 @@
   let settingsOpen = $state(false);
   /** Sección de los Ajustes a la que ir al abrirlos (p. ej. la traducción automática). */
   let settingsSection = $state<string>();
-  refreshOcr();
+  /** Asistente de complementos: al cargar, si falta algo y no se pidió no volver a preguntar. */
+  let setupOpen = $state(false);
+  loadSetup().then(() => { if (!setup.never && pendingGroups().length && screen === 'home') setupOpen = true; }).catch(() => {});
 
   async function open(files: File[], folders: { name: string; entries: { path: string; file: File }[] }[]) {
     error = undefined;
@@ -110,7 +113,7 @@
 />
 
 {#if screen === 'home'}
-  <Home {error} onopen={open} onsettings={() => (settingsOpen = true)} />
+  <Home {error} onopen={open} onsettings={() => (settingsOpen = true)} onsetup={() => (setupOpen = true)} />
 {:else if screen === 'opening'}
   <main class="opening" aria-live="polite">
     <div class="spinner" aria-hidden="true"></div>
@@ -132,6 +135,10 @@
   <Wizard {opened} {draft} onfinish={finishWizard} oncancel={() => { screen = 'home'; }} />
 {:else if screen === 'editor' && opened && manifest && draft && session}
   <Editor {opened} {manifest} {session} {extra} onsettings={(section) => { settingsSection = section; settingsOpen = true; }} onclose={() => { screen = 'home'; }} />
+{/if}
+
+{#if setupOpen && setup.ready}
+  <SetupDialog onclose={() => (setupOpen = false)} />
 {/if}
 
 {#if settingsOpen}

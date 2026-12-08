@@ -1,21 +1,18 @@
 <script lang="ts">
   import { install, pwa } from '../lib/pwa.svelte.ts';
-  import { installPacks, missingFor, ocr } from '../lib/ocr/install.svelte.ts';
-  import { MODELS, modelFor, packSize, RUNTIME } from '../lib/ocr/packs.ts';
+  import { ocr } from '../lib/ocr/install.svelte.ts';
   import { mb } from '../lib/ocr/format.ts';
-  let { error, onopen, onsettings }: {
+  import { pendingGroups, pendingSize, setup } from '../lib/setup.svelte.ts';
+  let { error, onopen, onsettings, onsetup }: {
     error?: string;
     onsettings: () => void;
+    onsetup: () => void;
     onopen: (files: File[], folders: { name: string; entries: { path: string; file: File }[] }[]) => void;
   } = $props();
 
-  // Ofrecer el OCR al empezar (una vez): el idioma del navegador o, si no hay modelo, el latino.
-  const suggested = modelFor(navigator.language) ?? MODELS[0];
-  const offerSize = $derived(missingFor(suggested.langs[0]).reduce((n, p) => n + packSize(p), 0));
-  let dismissed = $state((() => { try { return localStorage.getItem('koma.ocr.offer') === 'no'; } catch { return false; } })());
-  function notNow() { dismissed = true; try { localStorage.setItem('koma.ocr.offer', 'no'); } catch { /* sin almacenamiento */ } }
-  // Se ofrece mientras falte algo de lo propuesto (y sigue a la vista mientras se instala).
-  const showOffer = $derived(ocr.checked && !dismissed && (!!ocr.busy || (!ocr.installed[RUNTIME.id] && missingFor(suggested.langs[0]).length > 0)));
+  // Lo que falta por instalar (OCR, alfabetos, detección de texto, diccionarios, profundidad): abre el
+  // asistente de complementos. Se ve siempre que falte algo, aunque se pidiera no preguntar al cargar.
+  const left = $derived(setup.ready ? pendingGroups() : []);
 
   let fileInput: HTMLInputElement;
   let folderInput: HTMLInputElement;
@@ -69,19 +66,19 @@
     <input bind:this={folderInput} type="file" webkitdirectory onchange={pickedFolder} hidden />
   </section>
 
-  {#if showOffer}
+  {#if left.length || ocr.busy}
     <div class="offer card appear">
       <div class="grow">
-        <strong>Leer el texto de los bocadillos (OCR)</strong>
-        <p class="small muted">Transcribe solo los bocadillos detectados. Se instala una vez ({suggested.label.toLowerCase()}: {mb(offerSize)}), funciona en tu equipo y sin conexión.</p>
+        <strong>Complementos sin instalar</strong>
+        <p class="small muted">
+          Falta: {left.map((g) => g.name.replace(/ \(.*\)$/, '').toLowerCase()).join(', ')} ({mb(pendingSize())}). Funcionan en tu equipo y sin conexión.
+        </p>
         {#if ocr.busy}
           <div class="track" role="status" aria-label="Instalando"><div class="fill" style:width="{(ocr.busy.done / ocr.busy.total) * 100}%"></div></div>
         {/if}
       </div>
       <div class="offer-actions">
-        <button class="btn small primary" disabled={!!ocr.busy} onclick={() => installPacks(missingFor(suggested.langs[0])).catch(() => {})}>{ocr.busy ? `${mb(ocr.busy.done)}…` : 'Instalar'}</button>
-        <button class="btn small ghost" disabled={!!ocr.busy} onclick={onsettings}>Elegir idiomas…</button>
-        <button class="btn small ghost" disabled={!!ocr.busy} onclick={notNow}>Ahora no</button>
+        <button class="btn small primary" disabled={!!ocr.busy} onclick={onsetup}>{ocr.busy ? `${mb(ocr.busy.done)}…` : 'Ver e instalar…'}</button>
       </div>
     </div>
   {/if}
