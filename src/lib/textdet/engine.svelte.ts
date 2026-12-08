@@ -25,7 +25,8 @@ export function webgpu(): Promise<string | undefined> {
   gpuInfo ??= (async () => {
     const gpu = (navigator as Navigator & { gpu?: { requestAdapter(): Promise<{ info?: { vendor?: string; architecture?: string } } | null> } }).gpu;
     const a = await gpu?.requestAdapter().catch(() => null);
-    return a ? `${a.info?.vendor ?? '?'} ${a.info?.architecture ?? ''}`.trim() : undefined;
+    // Firefox no dice el fabricante ni la arquitectura (privacidad): la GPU está aunque no tenga nombre.
+    return a ? [...new Set([a.info?.vendor, a.info?.architecture].filter(Boolean))].join(' ') || 'WebGPU' : undefined;
   })();
   return gpuInfo;
 }
