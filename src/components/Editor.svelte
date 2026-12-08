@@ -12,10 +12,12 @@
   import TextList from './editor/TextList.svelte';
   import LangsDialog from './editor/LangsDialog.svelte';
   import OcrInstallDialog from './editor/OcrInstallDialog.svelte';
-  import { missing, missingFor, ocr, refreshOcr } from '../lib/ocr/install.svelte.ts';
+  import { installPacks, missing, missingFor, ocr, refreshOcr } from '../lib/ocr/install.svelte.ts';
   import { dictPacksFor, loadLexicon } from '../lib/ocr/lexicon.svelte.ts';
   import { combineTextDetections, groupTextLines, reviewTexts, wordsOf } from 'koma-js';
-  import { chosenDet, detectLines, detInstalled, detPacks, stopDet } from '../lib/textdet/engine.svelte.ts';
+  import { chosenDet, detectLines, detInstalled, detPacks, detSettings, stopDet } from '../lib/textdet/engine.svelte.ts';
+  import PrepareScreen from './editor/PrepareScreen.svelte';
+  import { estimate, record, type PrepareTask, type StepState, type TaskInfo } from '../lib/prepare.svelte.ts';
   import { estimatePages, stop as stopDepth } from '../lib/depth/engine.ts';
   import { BACKEND_LABEL, chosen, depthSettings, detect, markGpuBad, packsFor, workersFor } from '../lib/depth/device.svelte.ts';
   import DepthPanel from './editor/DepthPanel.svelte';
@@ -35,9 +37,11 @@
   import { canPickFolder, hasFile, pickFolder, pickTarget, saveCbz, saveSidecarSet, sidecarSet, suggestedName, type SaveKind, type Target } from '../lib/save.ts';
   import { dropRecovery, saveImagesRecovery, saveRecovery, savePackRecovery } from '../lib/recovery.ts';
 
-  let { opened, manifest, extra, session, onclose, onsettings }: {
+  let { opened, manifest, extra, session, onclose, onsettings, prepare = false, onprepared }: {
     opened: Opened; manifest: Manifest; extra: { name: string; data: unknown }[]; session: Session;
     onclose: () => void; onsettings: (section?: string) => void;
+    /** Al llegar del asistente: ofrecer preparar las páginas automáticamente. */
+    prepare?: boolean; onprepared?: () => void;
   } = $props();
 
   // El editor trabaja sobre su propia copia.
@@ -480,6 +484,98 @@
     });
   }
 
+  // --- Preparar las páginas automáticamente (al llegar del asistente) ---------------------------
+  let prep = $state<{ tasks: TaskInfo[]; running: boolean; steps: StepState[]; installing: boolean; stop: boolean; keys: Record<string, { key: string; parallel: number }> }>();
+
+  /** Qué se puede hacer en todo el cómic, en cuántas páginas y cuánto tardaría en este equipo. */
+  async function buildPrepare() {
+    if (!ocr.checked) await refreshOcr();
+    const info = await detect();
+    const workers = workersFor(info);
+    const noPanels = scrolled ? pages : pages.filter((p) => !p.panels?.length);
+    const noTexts = pages.filter((p) => !p.texts?.length);
+    const img = ed.refs.find((r) => r.lettering === 'image');
+    const ocrPack = img ? modelFor(img.lang) : undefined;
+    const has = (tid: string) => !!(img && ed.files[img.id]?.texts[tid]);
+    const ocrPages = img ? pages.filter((p) => !p.texts?.length || p.texts.some((t) => !has(t.id))) : [];
+    const depthBackend = chosen(info);
+    const depthPages = pages.filter((_, i) => ed.depthState(i) !== 'ok');
+    // La detección de texto, en la GPU si se midió que gana o si hay WebGPU (aún sin medir).
+    const m = detSettings.measured;
+    const detGpu = m ? m.gpu !== undefined && (m.cpu === undefined || m.gpu < m.cpu) : !!(navigator as Navigator & { gpu?: unknown }).gpu;
+    const keys = {
+      panels: { key: 'panels', parallel: 1 },
+      texts: { key: detGpu ? 'texts+model-gpu' : 'texts+model-cpu', parallel: 1 },
+      ocr: { key: 'ocr', parallel: workers },
+      depth: { key: depthBackend === 'cpu' ? 'depth-cpu' : 'depth-gpu', parallel: depthBackend === 'cpu' ? workers : 1 },
+    };
+    const tasks: TaskInfo[] = [
+      { id: 'panels', label: 'Viñetas', hint: scrolled ? 'Busca las viñetas a lo largo de toda la tira.' : 'Busca las viñetas de cada página y su orden de lectura.', pages: noPanels.length, estimate: estimate(keys.panels.key, noPanels), needs: [], recommended: true },
+      { id: 'texts', label: 'Bocadillos y textos', hint: 'Bocadillos, cartelas, texto suelto y onomatopeyas de cada página.', pages: noTexts.length, estimate: estimate(keys.texts.key, noTexts), needs: detPacks(), recommended: true },
+      {
+        id: 'ocr', label: 'Leer el texto (OCR)', hint: img ? `Transcribe lo que pone en cada bocadillo (${langName(img.lang).toLowerCase()}).` : '',
+        pages: ocrPages.length, estimate: estimate(keys.ocr.key, ocrPages, workers), needs: img ? [...missingFor(img.lang), ...missing(dictPacksFor(img.lang))] : [],
+        ...(!img ? { unavailable: 'Indica antes en qué idioma está el texto de las imágenes (paso «Idioma» del asistente o «Idiomas…» en el editor).' } : !ocrPack ? { unavailable: `Aún no hay OCR para ${langName(img.lang).toLowerCase()}.` } : {}),
+        recommended: true,
+      },
+      { id: 'depth', label: 'Profundidad (paralaje)', hint: `El efecto de profundidad al leer, viñeta a viñeta, en ${depthBackend === 'cpu' ? 'la CPU' : 'la GPU'}. Va después de las viñetas y los textos.`, pages: depthPages.length, estimate: estimate(keys.depth.key, depthPages, keys.depth.parallel), needs: packsFor(depthBackend), recommended: false },
+    ];
+    prep = { tasks, running: false, steps: [], installing: false, stop: false, keys };
+  }
+  if (untrack(() => prepare)) buildPrepare().catch(() => onprepared?.());
+
+  /** Hace las tareas elegidas, en orden, instalando antes lo que falte. */
+  async function startPrepare(sel: PrepareTask[]) {
+    const p = prep!;
+    p.running = true;
+    p.steps = sel.map((id) => ({ id, status: 'pending' }));
+    for (const s of p.steps) {
+      if (p.stop) { s.status = 'stopped'; continue; }
+      s.status = 'running';
+      const need = missing(p.tasks.find((t) => t.id === s.id)!.needs);
+      if (need.length) {
+        p.installing = true;
+        try { await installPacks(need); } catch (e) { s.status = 'error'; s.note = `no se ha podido instalar: ${(e as Error).message}`; p.installing = false; continue; }
+        p.installing = false;
+      }
+      // Las páginas en que se hace ahora (para medir el ritmo de este equipo).
+      const img = ed.refs.find((r) => r.lettering === 'image');
+      const on = s.id === 'panels' ? (scrolled ? pages : pages.filter((x) => !x.panels?.length))
+        : s.id === 'texts' ? pages.filter((x) => !x.texts?.length)
+        : s.id === 'ocr' ? pages.filter((x) => (x.texts ?? []).some((t) => !(img && ed.files[img.id]?.texts[t.id])))
+        : pages.filter((_, i) => ed.depthState(i) !== 'ok');
+      const measuredPages = $state.snapshot(on).map((x) => ({ width: x.width, height: x.height }));
+      const t0 = performance.now();
+      try {
+        if (s.id === 'panels') await (scrolled ? detectWholeStrip() : detectEmpty());
+        else if (s.id === 'texts') await runTexts('detectar bocadillos en todas las páginas', pages.map((x, i) => (x.texts?.length ? -1 : i)).filter((i) => i >= 0), !detInstalled());
+        else if (s.id === 'ocr') await readTexts('all');
+        else await computeDepth('all');
+      } catch (e) { s.status = 'error'; s.note = (e as Error).message; continue; }
+      if (p.stop) { s.status = 'stopped'; continue; }
+      s.status = 'done';
+      if (measuredPages.length) record(p.keys[s.id].key, performance.now() - t0, measuredPages, p.keys[s.id].parallel);
+    }
+    finishPrepare();
+  }
+  function stopPrepare() {
+    if (!prep) return;
+    prep.stop = true;
+    job?.ctrl.abort();
+    if (!prep.running) finishPrepare();
+  }
+  function finishPrepare() {
+    const ran = prep?.running;
+    prep = undefined;
+    onprepared?.();
+    if (!ran) return;
+    const nPanels = pages.reduce((n, x) => n + (x.panels?.length ?? 0), 0), nTexts = pages.reduce((n, x) => n + (x.texts?.length ?? 0), 0);
+    const img = ed.refs.find((r) => r.lettering === 'image');
+    const read = img ? Object.values(ed.files[img.id]?.texts ?? {}).filter(Boolean).length : 0;
+    const maps = pages.filter((_, i) => ed.depthState(i) === 'ok').length;
+    ed.toast = { text: `Preparado: ${nPanels} viñetas, ${nTexts} textos${read ? `, ${read} leídos` : ''}${maps ? `, ${maps} mapas de profundidad` : ''}. Revísalo página a página.` };
+  }
+
   // --- Tira vertical: ver la tira completa y volver a cortarla --------------------------------
   let view = $state<'page' | 'strip' | 'translate'>('page');
   $effect(() => { if (!scrolled && view === 'strip') view = 'page'; });
@@ -744,6 +840,11 @@
 
 {#if langsOpen}
   <LangsDialog {ed} preset={langsPreset} onclose={() => (langsOpen = false)} />
+{/if}
+
+{#if prep}
+  <PrepareScreen tasks={prep.tasks} running={prep.running} steps={prep.steps} {job} installing={prep.installing}
+    onstart={startPrepare} onskip={() => finishPrepare()} onstop={stopPrepare} />
 {/if}
 
 {#if ocrInstall}

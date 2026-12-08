@@ -61,9 +61,12 @@
     }
   }
 
-  function finishWizard(d: Draft) {
+  /** Al terminar el asistente por su último paso, el editor ofrece preparar las páginas automáticamente. */
+  let prepare = $state(false);
+  function finishWizard(d: Draft, last = false) {
     manifest = applyDraft(manifest ?? opened!.manifest, d);
     draft = d;
+    prepare = last;
     screen = 'editor';
   }
 
@@ -134,7 +137,7 @@
 {:else if screen === 'wizard' && opened && draft}
   <Wizard {opened} {draft} onfinish={finishWizard} oncancel={() => { screen = 'home'; }} />
 {:else if screen === 'editor' && opened && manifest && draft && session}
-  <Editor {opened} {manifest} {session} {extra} onsettings={(section) => { settingsSection = section; settingsOpen = true; }} onclose={() => { screen = 'home'; }} />
+  <Editor {opened} {manifest} {session} {extra} {prepare} onprepared={() => (prepare = false)} onsettings={(section) => { settingsSection = section; settingsOpen = true; }} onclose={() => { screen = 'home'; }} />
 {/if}
 
 {#if setupOpen && setup.ready}

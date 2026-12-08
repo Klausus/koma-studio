@@ -15,7 +15,7 @@
   let { opened, draft, onfinish, oncancel }: {
     opened: Opened;
     draft: Draft;
-    onfinish: (d: Draft) => void;
+    onfinish: (d: Draft, last?: boolean) => void;
     oncancel: () => void;
   } = $props();
 
@@ -41,7 +41,7 @@
     // Lleva el foco al título del paso (lectores de pantalla y teclado).
     queueMicrotask(() => content?.querySelector<HTMLElement>('h2')?.focus());
   }
-  const next = () => (isLast ? onfinish($state.snapshot(d) as Draft) : go(step + 1));
+  const next = () => (isLast ? onfinish($state.snapshot(d) as Draft, true) : go(step + 1));
 
   function onkeydown(e: KeyboardEvent) {
     const t = e.target as HTMLElement;
