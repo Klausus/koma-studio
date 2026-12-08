@@ -12,10 +12,15 @@
   import { applyUpdate, onLaunchFiles, pwa } from './lib/pwa.svelte.ts';
   import SettingsDialog from './components/settings/SettingsDialog.svelte';
   import SetupDialog from './components/SetupDialog.svelte';
+  import ModeChooser from './components/ModeChooser.svelte';
+  import ReaderHome from './components/ReaderHome.svelte';
+  import Reader from './components/reader/Reader.svelte';
+  import { appMode, chooseMode, lastPage, remember } from './lib/mode.svelte.ts';
+  import type { TranslationFile } from 'koma-js';
   import { loadSetup, pendingGroups, setup } from './lib/setup.svelte.ts';
   import type { Manifest } from 'koma-js';
 
-  type Screen = 'home' | 'opening' | 'recover' | 'wizard' | 'editor';
+  type Screen = 'home' | 'opening' | 'recover' | 'wizard' | 'editor' | 'reading';
   let screen = $state<Screen>('home');
   // Lo abierto no cambia: sin reactividad profunda (es grande: páginas y ficheros).
   let opened = $state.raw<Opened>();
@@ -32,9 +37,46 @@
   let settingsOpen = $state(false);
   /** Sección de los Ajustes a la que ir al abrirlos (p. ej. la traducción automática). */
   let settingsSection = $state<string>();
-  /** Asistente de complementos: al cargar, si falta algo y no se pidió no volver a preguntar. */
+  /**
+   * Asistente de complementos (OCR, detección, profundidad: herramientas del editor): al entrar en el
+   * editor, si falta algo y no se pidió no volver a preguntar. Una vez por sesión.
+   */
   let setupOpen = $state(false);
-  loadSetup().then(() => { if (!setup.never && pendingGroups().length && screen === 'home') setupOpen = true; }).catch(() => {});
+  let setupAsked = false;
+  loadSetup().catch(() => {});
+  $effect(() => {
+    if (appMode.mode !== 'editor' || !setup.ready || setupAsked || screen !== 'home') return;
+    setupAsked = true;
+    if (!setup.never && pendingGroups().length) setupOpen = true;
+  });
+
+  // --- Lector: abrir y leer directamente, por donde ibas ---------------------------------------------
+  let reading = $state.raw<{ opened: Opened; doc: Manifest; files: Record<string, TranslationFile>; key: string; start: number }>();
+  async function openForReading(files: File[], folders: { name: string; entries: { path: string; file: File }[] }[]) {
+    error = undefined;
+    openingName = folders[0]?.name ?? files[0]?.name ?? '';
+    screen = 'opening';
+    try {
+      await releaseImages();
+      const o = await openAny(files, folders);
+      const { doc, files: tr } = loadDocument(o.manifest, o.extra);
+      const key = recoveryKey(o);
+      reading = { opened: o, doc, files: tr, key, start: Math.min(lastPage(key) ?? 0, doc.pages.length - 1) };
+      screen = 'reading';
+    } catch (e) {
+      error = e instanceof OpenError ? e.message : `No se ha podido abrir: ${(e as Error).message}`;
+      screen = 'home';
+    }
+  }
+  /** Del lector al editor, con el mismo cómic. */
+  function editFromReader() {
+    const o = reading!.opened;
+    chooseMode('editor', appMode.remembered);
+    setupAsked = true;
+    reading = undefined;
+    startEditing(o);
+  }
+  const openAnyMode = (files: File[], folders: { name: string; entries: { path: string; file: File }[] }[]) => (appMode.mode === 'reader' ? openForReading(files, folders) : open(files, folders));
 
   async function open(files: File[], folders: { name: string; entries: { path: string; file: File }[] }[]) {
     error = undefined;
@@ -42,7 +84,18 @@
     screen = 'opening';
     try {
       await releaseImages();
-      const o = await openAny(files, folders);
+      await startEditing(await openAny(files, folders));
+    } catch (e) {
+      error = e instanceof OpenError ? e.message : `No se ha podido abrir: ${(e as Error).message}`;
+      screen = 'home';
+    }
+  }
+
+  /** Lo abierto, al editor: la copia local si hay trabajo sin guardar y, si no, el asistente. */
+  async function startEditing(o: Opened) {
+    screen = 'opening';
+    openingName = o.name;
+    try {
       opened = o;
       manifest = o.manifest;
       extra = o.extra;
@@ -96,7 +149,9 @@
   // Con la aplicación instalada, los cómics que se abren desde el sistema llegan aquí.
   onLaunchFiles((files) => {
     if (screen !== 'home' && screen !== 'opening' && !confirm('¿Cerrar el cómic actual y abrir este?')) return;
-    open(files, []);
+    // Un cómic abierto desde el sistema sin haber elegido aún: a leerlo.
+    if (!appMode.mode) chooseMode('reader', false);
+    openAnyMode(files, []);
   });
 
   async function onDrop(ev: DragEvent) {
@@ -105,7 +160,8 @@
     if (!ev.dataTransfer || screen === 'opening') return;
     const { files, folders } = await readDrop(ev.dataTransfer.items);
     if (screen !== 'home' && !confirm('¿Cerrar el cómic actual y abrir este?')) return;
-    open(files, folders);
+    if (!appMode.mode) chooseMode('reader', false);
+    openAnyMode(files, folders);
   }
 </script>
 
@@ -115,8 +171,21 @@
   ondrop={onDrop}
 />
 
-{#if screen === 'home'}
+{#if screen === 'home' && !appMode.mode}
+  <ModeChooser />
+{:else if screen === 'home' && appMode.mode === 'reader'}
+  <ReaderHome {error} onopen={openForReading} />
+{:else if screen === 'home'}
   <Home {error} onopen={open} onsettings={() => (settingsOpen = true)} onsetup={() => (setupOpen = true)} />
+{:else if screen === 'reading' && reading}
+  {@const r = reading}
+  <Reader doc={r.doc} files={r.files} start={{ page: r.start }}
+    fileOf={(i) => r.opened.files.find((f) => f.name === r.doc.pages[i]?.image)}
+    depthOf={(i) => { const path = r.doc.pages[i]?.depth; return path ? r.opened.pack[path] : undefined; }}
+    closeLabel="Cerrar" closeTitle="Cerrar el cómic (Esc)" editLabel="Preparar en el editor"
+    onprogress={(page) => remember({ key: r.key, name: r.opened.name, page, pages: r.doc.pages.length })}
+    onclose={() => { reading = undefined; screen = 'home'; }}
+    onedit={() => editFromReader()} />
 {:else if screen === 'opening'}
   <main class="opening" aria-live="polite">
     <div class="spinner" aria-hidden="true"></div>

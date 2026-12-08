@@ -3,6 +3,7 @@
   import { ocr } from '../lib/ocr/install.svelte.ts';
   import { mb } from '../lib/ocr/format.ts';
   import { pendingGroups, pendingSize, setup } from '../lib/setup.svelte.ts';
+  import { switchMode } from '../lib/mode.svelte.ts';
   let { error, onopen, onsettings, onsetup }: {
     error?: string;
     onsettings: () => void;
@@ -38,6 +39,7 @@
       <h1>Koma Studio</h1>
       <p class="muted">Prepara tus cómics, mangas y webtoons para leerlos viñeta a viñeta, en tu idioma.</p>
     </div>
+    <button class="btn ghost small gear" onclick={() => switchMode('reader')} title="Pasar al lector, para leer cómics">📖 Leer cómics</button>
     <button class="btn ghost small gear" onclick={onsettings} title="Ajustes: OCR e instalación" aria-label="Ajustes">⚙ Ajustes</button>
   </header>
 

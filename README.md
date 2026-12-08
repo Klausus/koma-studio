@@ -8,6 +8,11 @@ Editor de [Koma](https://github.com/Klausus/koma): prepara cómics, mangas y web
 
 Primera versión en desarrollo (Fase 3 de la [hoja de ruta](https://github.com/Klausus/koma/blob/main/docs/PROYECTO.md)).
 
+**Lector y editor.** Al cargar pregunta qué quieres hacer: **leer cómics** o **prepararlos**. Con «Recordar mi elección» entra directamente la próxima vez; se cambia desde la portada de cada modo. Quien solo lee no ve el editor ni descarga modelos.
+
+- **Lector:** abrir un cómic (archivo, carpeta de imágenes o arrastrándolo) y leerlo en la vista de lectura del editor: viñeta a viñeta o página a página, con la traducción que se elija y el paralaje si tiene mapas. «Leídos hace poco» guarda por dónde ibas en cada cómic (en el navegador) y al abrirlo otra vez sigue ahí. «Preparar en el editor» lo pasa al editor sin volver a abrirlo.
+- **Editor:** todo lo que sigue.
+
 - **Abrir:** CBZ (normal o Koma), carpetas de imágenes, EPUB, PDF de páginas-imagen, ACBF, Divina, y volúmenes de Mokuro o PanelReader con su JSON. Se pueden arrastrar a la ventana. Los CBR se convierten antes con `koma import`.
 - **Asistente de primeros pasos.** Lee todo lo que trae el archivo (`koma.json`, `ComicInfo.xml`, EPUB, PDF…) y lo que se deduce del nombre del archivo o de la forma de las páginas. Después pide confirmar o completar:
   1. tipo de obra, con el sentido de lectura y una vista previa de una doble página real;
@@ -84,7 +89,7 @@ La versión compilada (`npm run build`) es una aplicación web instalable:
 
 - funciona **sin conexión** una vez abierta: un service worker guarda la aplicación, nunca los cómics;
 - se puede **instalar** desde el navegador y se abre en su propia ventana;
-- en Chrome y Edge, con la aplicación instalada, abre los **CBZ, EPUB y PDF con doble clic** o con «Abrir con»;
+- en Chrome y Edge, con la aplicación instalada, abre los **CBZ, EPUB y PDF con doble clic** o con «Abrir con» (en el modo elegido; si no se ha elegido, en el lector);
 - avisa cuando hay una **versión nueva** y se actualiza al pulsar «Actualizar».
 
 Usa rutas relativas, así que se puede publicar en cualquier carpeta de un servidor estático. Los iconos PNG de `public/` se generan a partir de los SVG.

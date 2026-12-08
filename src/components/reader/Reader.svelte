@@ -11,7 +11,7 @@
   import DepthLayer from './DepthLayer.svelte';
   import { enableTilt, parallax, recenter, setMode as setParallax, setSpeed, setStrength, SPEEDS, startParallax, STRENGTHS, type ParallaxMode, type SpeedId, type StrengthId } from '../../lib/parallax.svelte.ts';
 
-  let { doc, files = {}, fileOf, depthOf, start, onclose, onedit }: {
+  let { doc, files = {}, fileOf, depthOf, start, onclose, onedit, closeLabel = 'Editor', closeTitle = 'Volver al editor (Esc)', editLabel, onprogress }: {
     doc: Manifest;
     /** Ficheros de traducción por id. */
     files?: Record<string, TranslationFile>;
@@ -21,6 +21,12 @@
     start: { page: number; panel?: string };
     onclose: (page: number) => void;
     onedit: (page: number, panel?: string) => void;
+    /** Texto del botón de cerrar (en el lector, «Cerrar»; desde el editor, «Editor»). */
+    closeLabel?: string; closeTitle?: string;
+    /** Texto del botón de editar (por defecto, «Editar esta viñeta» o «… página»). */
+    editLabel?: string;
+    /** Cada vez que cambia la página que se lee (para seguir por ahí la próxima vez). */
+    onprogress?: (page: number) => void;
   } = $props();
 
   // Preferencias de lectura (solo comodidad: si el navegador no deja guardarlas, se usan las de siempre).
@@ -56,6 +62,7 @@
 
   let idx = $state(0);
   const stop = $derived(stops[Math.min(idx, stops.length - 1)]);
+  $effect(() => { const p = stop?.page; if (p !== undefined && onprogress) untrack(() => onprogress!(p)); });
 
   /** La parada más parecida a un sitio (al empezar y al cambiar de modo). */
   function find(page: number, panel?: string) {
@@ -225,7 +232,7 @@
 
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
   <header class="bar top" onpointerdown={(e) => e.stopPropagation()} onpointerup={(e) => e.stopPropagation()}>
-    <button class="hbtn" onclick={close} title="Volver al editor (Esc)">✕ <span>Editor</span></button>
+    <button class="hbtn" onclick={close} title={closeTitle}>✕ <span>{closeLabel}</span></button>
     <div class="seg" role="radiogroup" aria-label="Cómo leer">
       <button role="radio" aria-checked={mode === 'panels'} onclick={() => setMode('panels')} title="Viñeta a viñeta (V)">Viñetas</button>
       <button role="radio" aria-checked={mode === 'pages'} onclick={() => setMode('pages')} title="Página a página (V)">Páginas</button>
@@ -270,7 +277,7 @@
     {/if}
     <button class="hbtn" onclick={fullscreen} title="Pantalla completa (F)">⛶</button>
     {#if stop}
-      <button class="hbtn edit" onclick={() => onedit(stop.page, stop.panel)} title="Abrir en el editor (E)">✎ {stop.panel ? 'Editar esta viñeta' : 'Editar esta página'}</button>
+      <button class="hbtn edit" onclick={() => onedit(stop.page, stop.panel)} title="Abrir en el editor (E)">✎ {editLabel ?? (stop.panel ? 'Editar esta viñeta' : 'Editar esta página')}</button>
     {/if}
   </header>
 
