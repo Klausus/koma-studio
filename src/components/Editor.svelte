@@ -257,8 +257,9 @@
           if (det) {
             const d = await detectLines(f, det.backend);
             used = d.backend;
-            const regions = groupTextLines(d.lines, d.width, d.height);
-            const all = combineTextDetections(r.bubbles, d.lines, regions, { width: d.width, height: d.height });
+            // Con los píxeles: dos bocadillos pegados (o separados por un trazo) no se juntan.
+            const regions = groupTextLines(d.lines, d.width, d.height, r.px);
+            const all = combineTextDetections(r.bubbles, d.lines, regions, { width: d.width, height: d.height, px: r.px });
             const sure: DetectedBubble[] = [], check: { id: string; shape: TextRegion['shape'] }[] = [];
             all.forEach(({ score, ...b }, k) => {
               const narrow = b.shape.type === 'rect' && b.shape.w * d.width < 60;

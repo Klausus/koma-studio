@@ -46,8 +46,10 @@ export async function detectStrip(pages: Page[], fileOf: (p: Page) => InputFile 
  * Bocadillos y cartelas de una página. `letterHeight` es la altura de letra del rotulado medida en
  * otras páginas del libro (ayuda en las que tienen poco texto); se devuelve la de esta, si se pudo medir.
  */
-export async function detectTexts(file: InputFile, letterHeight?: number): Promise<{ bubbles: DetectedBubble[]; letterHeight?: number }> {
+export async function detectTexts(file: InputFile, letterHeight?: number): Promise<{ bubbles: DetectedBubble[]; letterHeight?: number; px: Pixels }> {
   // Sin reducir en el navegador (su suavizado cambia el grosor de las letras): reduce koma-js, igual
-  // que en Node, donde está ajustado el detector.
-  return analyseBubbles(await decodeImage(file, 2400), letterHeight ? { letterHeight } : {});
+  // que en Node, donde está ajustado el detector. Los píxeles sirven después para separar los bocadillos
+  // pegados (combineTextDetections).
+  const px = await decodeImage(file, 2400);
+  return { ...analyseBubbles(px, letterHeight ? { letterHeight } : {}), px };
 }
