@@ -105,6 +105,19 @@ export const TEXT_DET: OcrPack = {
   source: { repo: TEXT_DET_MODEL.repo, revision: TEXT_DET_MODEL.revision, sha256: TEXT_DET_MODEL.sha256, file: 'inference.onnx' },
 };
 
+/**
+ * Detección de la cara (UltraFace RFB-320, del ONNX Model Zoo, Apache-2.0): para mover el paralaje
+ * con la cabeza, mirando por la cámara. Las imágenes de la cámara se analizan en el equipo y no se
+ * guardan ni se envían a ningún sitio.
+ */
+export const FACE: OcrPack = {
+  id: 'face', label: 'Seguimiento de la cara',
+  hint: 'Mueve el efecto de profundidad con la cabeza, mirando por la cámara. La imagen de la cámara se analiza en tu equipo: no se guarda ni sale de él.',
+  langs: [],
+  files: [{ path: 'ocr/face/model.onnx', size: 1_270_727, type: 'application/octet-stream' }],
+  source: { repo: 'onnxmodelzoo/version-RFB-320', revision: '6fd293d22b523ec88959f104b8eef5395e3adfbc', sha256: '34cd7e60aeff28744c657de7a3dc64e872d506741de66987f3426f2b79f88017', file: 'version-RFB-320.onnx' },
+};
+
 /** Modelo para un idioma (etiqueta BCP 47). */
 export function modelFor(lang: string | undefined): OcrPack | undefined {
   const primary = lang?.toLowerCase().split('-')[0];

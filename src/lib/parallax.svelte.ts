@@ -1,8 +1,10 @@
 // Movimiento del paralaje al leer (extensión depth, spec §10.1): una sola "postura" (-1…1 en cada eje)
-// que comparten todas las páginas, y que sale del puntero, de la inclinación del móvil o de un vaivén
-// automático. Se suaviza con el tiempo para que el dibujo no tiemble.
+// que comparten todas las páginas, y que sale del puntero, de la inclinación del móvil, de la cara de
+// quien lee (por la cámara) o de un vaivén automático. Se suaviza con el tiempo para que el dibujo no tiemble.
 
-export type ParallaxMode = 'off' | 'pointer' | 'tilt' | 'auto';
+import { startFace } from './face/track.svelte.ts';
+
+export type ParallaxMode = 'off' | 'pointer' | 'tilt' | 'face' | 'auto';
 
 const reduceMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 const touch = () => typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
@@ -10,7 +12,7 @@ const touch = () => typeof matchMedia === 'function' && matchMedia('(pointer: co
 function load(): ParallaxMode {
   try {
     const v = localStorage.getItem('koma.read.parallax');
-    if (v === 'off' || v === 'pointer' || v === 'tilt' || v === 'auto') return v;
+    if (v === 'off' || v === 'pointer' || v === 'tilt' || v === 'face' || v === 'auto') return v;
   } catch { /* sin almacenamiento */ }
   // Si el sistema pide reducir el movimiento, empieza desactivado (spec §10.1).
   return reduceMotion() ? 'off' : touch() ? 'auto' : 'pointer';
@@ -45,6 +47,8 @@ export const parallax = $state({
 
   /** Por qué no funciona el giroscopio, si no funciona. */
   tiltError: undefined as string | undefined,
+  /** Sube para volver a intentar la cámara (tras instalar el modelo o dar permiso). */
+  faceAttempt: 0,
 });
 
 /** Postura actual, ya suavizada (no es reactiva: la leen las capas en cada fotograma). */
@@ -91,6 +95,9 @@ export function recenter() { neutral = undefined; }
 /** Arranca la fuente de movimiento elegida. Devuelve cómo pararla. */
 export function startParallax(): () => void {
   let raf = 0, last = performance.now(), phase = 0;
+  // La cámara solo está encendida mientras se usa el modo cámara.
+  let camera: Promise<() => void> | undefined, attempt = parallax.faceAttempt;
+  const cameraOff = () => { camera?.then((stop) => stop(), () => {}); camera = undefined; };
   const clamp = (v: number) => Math.max(-1, Math.min(1, v));
   const onPointer = (e: PointerEvent) => {
     if (parallax.mode !== 'pointer') return;
@@ -118,6 +125,12 @@ export function startParallax(): () => void {
       target.x = Math.sin(phase * 0.7);
       target.y = Math.sin(phase * 0.45) * 0.6;
     } else if (parallax.mode === 'off') { target.x = 0; target.y = 0; }
+    if (parallax.mode === 'face' && camera && attempt !== parallax.faceAttempt) cameraOff();
+    if (parallax.mode === 'face' && !camera) {
+      attempt = parallax.faceAttempt;
+      camera = startFace((x, y) => { if (parallax.mode === 'face') { target.x = x; target.y = y; } });
+      camera.catch(() => {}); // el motivo queda en faceState
+    } else if (parallax.mode !== 'face' && camera) { cameraOff(); target.x = 0; target.y = 0; }
     // Suavizado exponencial por tiempo (igual a 30 o a 120 fotogramas por segundo).
     const k = 1 - Math.exp(-dt * 8);
     pose.x += (target.x - pose.x) * k;
@@ -130,6 +143,7 @@ export function startParallax(): () => void {
   raf = requestAnimationFrame(frame);
   return () => {
     cancelAnimationFrame(raf);
+    cameraOff();
     removeEventListener('pointermove', onPointer);
     removeEventListener('deviceorientation', onTilt);
     neutral = undefined;

@@ -58,11 +58,11 @@ export async function install() {
 }
 
 /** Archivos que llegan del sistema («Abrir con Koma Studio» o doble clic, con la app instalada). */
-export function onLaunchFiles(open: (files: File[]) => void) {
+export function onLaunchFiles(open: (files: File[], handles: FileSystemFileHandle[]) => void) {
   const queue = (window as unknown as { launchQueue?: { setConsumer(fn: (p: { files: FileSystemFileHandle[] }) => void): void } }).launchQueue;
   queue?.setConsumer(async (params) => {
     if (!params.files?.length) return;
     const files = await Promise.all(params.files.map((h) => h.getFile()));
-    open(files);
+    open(files, params.files);
   });
 }

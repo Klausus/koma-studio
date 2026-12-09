@@ -18,6 +18,8 @@ export class Suggester {
   retry = $state(0);
   /** Si el motor descarga su modelo la primera vez. */
   downloading = $state(false);
+  /** Motor que se usa en lugar del de Ajustes (el lector, si no hay ninguno elegido). */
+  override = $state<import('./types.ts').EngineId>();
   private key = '';
   private ctrl = new AbortController();
   /** Lo que ya se está pidiendo, por id: otra petición de los mismos textos lo espera. */
@@ -25,7 +27,7 @@ export class Suggester {
 
   /** Motor y par de idiomas: si cambian, se empieza de cero. */
   configure(from: string, to: string) {
-    const key = `${mtSettings.engine}|${mtSettings.engine === 'claude' ? mtSettings.claude.model : mtSettings.engine === 'openai' ? mtSettings.openai.model : ''}|${from}|${to}`;
+    const key = `${this.engineKey}|${from}|${to}`;
     if (key === this.key) return;
     this.key = key;
     this.ctrl.abort();
@@ -36,7 +38,10 @@ export class Suggester {
     this.install = undefined;
   }
 
-  get engine() { return ENGINES[mtSettings.engine]; }
+  get engineId() { return this.override ?? mtSettings.engine; }
+  get engine() { return ENGINES[this.engineId]; }
+  /** El motor y su modelo: si cambia, las sugerencias guardadas ya no valen. */
+  get engineKey() { const id = this.engineId; return `${id}|${id === 'claude' ? mtSettings.claude.model : id === 'openai' ? mtSettings.openai.model : id === 'gemini' ? mtSettings.gemini.model : id === 'local' ? mtSettings.local.model : ''}`; }
 
   /** La sugerencia para un texto, si sigue valiendo para su original. */
   get(id: string, src: string) { const s = this.items[id]; return s && s.src === src ? s : undefined; }

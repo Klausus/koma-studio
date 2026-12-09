@@ -4,7 +4,7 @@
   import { onMount } from 'svelte';
   import OcrPacks from './OcrPacks.svelte';
   import CpuWorkers from './CpuWorkers.svelte';
-  import { DEPTH, DEPTH_F16, DEPTH_F32, RUNTIME_GPU } from '../../lib/ocr/packs.ts';
+  import { DEPTH, DEPTH_F16, DEPTH_F32, FACE, RUNTIME_GPU } from '../../lib/ocr/packs.ts';
   import {
     available, BACKEND_LABEL, chosen, depthSettings, detect, forgetBadGpu, packsFor, setMode,
     type DepthBackend, type DepthMode,
@@ -54,8 +54,8 @@
     {/if}
   {/if}
 
-  <OcrPacks items={[RUNTIME_GPU, DEPTH_F16, DEPTH_F32, DEPTH]} soon={false} highlight={needed} />
-  <p class="small muted">Resaltado, lo que usa este equipo. Si falta, se ofrece instalarlo al calcular. El motor para la CPU es el mismo que el del OCR.</p>
+  <OcrPacks items={[RUNTIME_GPU, DEPTH_F16, DEPTH_F32, DEPTH, FACE]} soon={false} highlight={needed} />
+  <p class="small muted">Resaltado, lo que usa este equipo. Si falta, se ofrece instalarlo al calcular. El motor para la CPU es el mismo que el del OCR. El seguimiento de la cara es para leer con «Profundidad: cámara» (se ofrece al elegirlo).</p>
 </div>
 
 <style>

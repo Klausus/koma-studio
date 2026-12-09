@@ -2,20 +2,42 @@
   // Portada del lector: abrir un cómic (archivo, carpeta o arrastrándolo) y las lecturas recientes, con
   // por dónde ibas. Desde aquí se pasa al editor.
   import { install, pwa } from '../lib/pwa.svelte.ts';
-  import { recents, switchMode } from '../lib/mode.svelte.ts';
+  import { forget, recentList, switchMode, type Recent } from '../lib/mode.svelte.ts';
+  import { canKeepHandles, pickWithHandles } from '../lib/handles.ts';
 
-  let { error, onopen }: {
+  let { error, onopen, onreopen }: {
     error?: string;
-    onopen: (files: File[], folders: { name: string; entries: { path: string; file: File }[] }[]) => void;
+    onopen: (files: File[], folders: { name: string; entries: { path: string; file: File }[] }[], handles?: FileSystemFileHandle[]) => void;
+    /** Reabre un cómic reciente con su acceso guardado; `false` si no se puede (hay que elegirlo otra vez). */
+    onreopen: (r: Recent) => Promise<boolean>;
   } = $props();
 
   let fileInput: HTMLInputElement;
   let folderInput: HTMLInputElement;
-  const list = recents();
+  const list = $derived(recentList.list);
+  /** El reciente que se pide elegir otra vez (sin acceso guardado). */
+  let asking = $state<string>();
   const ago = (t: number) => {
     const d = Math.round((Date.now() - t) / 86400000);
     return d <= 0 ? 'hoy' : d === 1 ? 'ayer' : `hace ${d} días`;
   };
+
+  async function pickFile() {
+    if (!canKeepHandles()) { fileInput.click(); return; }
+    try {
+      const got = await pickWithHandles();
+      if (got) onopen(got.files, [], got.handles);
+    } catch { fileInput.click(); }
+  }
+  async function openRecent(r: Recent) {
+    asking = undefined;
+    if (r.handle && (await onreopen(r))) return;
+    // Sin acceso guardado (o ya no vale): se elige otra vez y sigue por donde iba.
+    asking = r.name;
+    if (r.folder) folderInput.click();
+    else if (canKeepHandles()) pickFile();
+    else fileInput.click();
+  }
 
   function pickedFiles(e: Event) {
     const files = [...((e.target as HTMLInputElement).files ?? [])];
@@ -50,7 +72,7 @@
     <h2>Arrastra aquí un cómic para leerlo</h2>
     <p class="muted">o elige dónde está</p>
     <div class="actions">
-      <button class="btn primary" onclick={() => fileInput.click()}>Abrir archivo</button>
+      <button class="btn primary" onclick={pickFile}>Abrir archivo</button>
       <button class="btn" onclick={() => folderInput.click()}>Abrir carpeta de imágenes</button>
     </div>
     <p class="formats small muted">CBZ · EPUB · PDF · ACBF · Divina · carpetas de imágenes. Con datos Koma, viñeta a viñeta, en tu idioma y con profundidad; sin ellos, página a página.</p>
@@ -61,13 +83,17 @@
   {#if list.length}
     <section class="recent card appear" aria-label="Leídos hace poco">
       <h3>Leídos hace poco</h3>
-      <p class="small muted">Ábrelos otra vez y seguirás por donde ibas.</p>
+      <p class="small muted">{canKeepHandles() ? 'Pulsa uno para seguir por donde ibas.' : 'Pulsa uno y elígelo otra vez: seguirás por donde ibas.'}</p>
+      {#if asking}<p class="small ask" role="status">Elige «{asking}» para seguir leyéndolo.</p>{/if}
       <ul>
         {#each list as r (r.key)}
           <li>
-            <span class="name">{r.name}</span>
-            <span class="small muted">página {r.page + 1} de {r.pages} · {ago(r.at)}</span>
-            <span class="bar" aria-hidden="true"><span style:width="{((r.page + 1) / Math.max(1, r.pages)) * 100}%"></span></span>
+            <button class="item" onclick={() => openRecent(r)} title={r.handle ? 'Seguir leyendo' : 'Elegirlo otra vez y seguir leyendo'}>
+              <span class="name">{r.name}</span>
+              <span class="small muted">página {r.page + 1} de {r.pages} · {ago(r.at)}{r.handle ? '' : ' · elegir otra vez'}</span>
+              <span class="bar" aria-hidden="true"><span style:width="{((r.page + 1) / Math.max(1, r.pages)) * 100}%"></span></span>
+            </button>
+            <button class="forget" onclick={() => forget(r.key)} title="Quitar de la lista" aria-label="Quitar «{r.name}» de la lista">✕</button>
           </li>
         {/each}
       </ul>
@@ -104,7 +130,12 @@
   .recent { padding: 16px 18px; display: grid; gap: 6px; box-shadow: none; }
   .recent h3, .recent p { margin: 0; }
   .recent ul { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 10px; }
-  .recent li { display: grid; gap: 3px; }
+  .recent li { display: flex; align-items: center; gap: 8px; }
+  .item { flex: 1; min-width: 0; display: grid; gap: 3px; padding: 8px 10px; margin: 0 -10px; border: 0; border-radius: 10px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+  .item:hover, .item:focus-visible { background: var(--surface-2); }
+  .forget { flex: none; width: 30px; height: 30px; border: 0; border-radius: 999px; background: none; color: var(--muted, inherit); cursor: pointer; opacity: 0.6; }
+  .forget:hover, .forget:focus-visible { opacity: 1; background: var(--surface-2); }
+  .ask { margin: 0; color: var(--accent); font-weight: 600; }
   .name { font-weight: 600; overflow-wrap: anywhere; }
   .bar { height: 4px; border-radius: 999px; background: var(--surface-2); overflow: hidden; }
   .bar span { display: block; height: 100%; background: var(--accent); }
